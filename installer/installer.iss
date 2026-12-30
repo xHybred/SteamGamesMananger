@@ -8,7 +8,7 @@
 ;   iscc installer\installer.iss
 
 #define AppName "Steam Games Manager"
-#define AppVersion "1.2.1"
+#define AppVersion "1.3.0"
 #define AppExe "SteamGamesManager.exe"
 
 ; Override with iscc /DSourceDir=..\publish\app to package a different publish folder.
