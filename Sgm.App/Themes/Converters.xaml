@@ -3,5 +3,7 @@
                     xmlns:conv="clr-namespace:Sgm.App.Converters">
 
     <conv:BoolToVisibilityConverter x:Key="BoolToVis" />
+    <conv:ZeroToVisibilityConverter x:Key="ZeroToVis" />
+    <conv:LauncherIconConverter x:Key="LauncherIcon" />
     <conv:NullToVisibilityConverter x:Key="NullToVis" />
 </ResourceDictionary>

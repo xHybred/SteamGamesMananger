@@ -31,28 +31,20 @@ public sealed partial class GameItemViewModel : ObservableObject
         Key = new GameKey(game.Source, game.Name, game.Exe);
     }
 
-    public bool IsNew => !InSteam;
+    public string Badge => OwnedOnSteam ? "OWNED" : "NEW";
 
-    public string StatusText
+    public string? Details => OwnedOnSteam && !InSteam ? "You own this on Steam"
+        : ArtStatus.Length > 0 ? ArtStatus : null;
+
+    partial void OnInSteamChanged(bool value) => OnPropertyChanged(nameof(Details));
+
+    partial void OnOwnedOnSteamChanged(bool value)
     {
-        get
-        {
-            var state = InSteam ? "In Steam" : OwnedOnSteam ? "Owned on Steam" : "New";
-            return ArtStatus.Length > 0 ? $"{state} · {ArtStatus}" : state;
-        }
+        OnPropertyChanged(nameof(Badge));
+        OnPropertyChanged(nameof(Details));
     }
 
-    public string DisplayName => Name.Length <= 34 ? Name : Name[..33] + "\u2026";
-
-    partial void OnInSteamChanged(bool value)
-    {
-        OnPropertyChanged(nameof(IsNew));
-        OnPropertyChanged(nameof(StatusText));
-    }
-
-    partial void OnOwnedOnSteamChanged(bool value) => OnPropertyChanged(nameof(StatusText));
-
-    partial void OnArtStatusChanged(string value) => OnPropertyChanged(nameof(StatusText));
+    partial void OnArtStatusChanged(string value) => OnPropertyChanged(nameof(Details));
 
     /// <summary>Decode a cover. The result is frozen, so this can run off the UI thread.</summary>
     public static BitmapImage? LoadImage(string? path)
@@ -65,7 +57,7 @@ public sealed partial class GameItemViewModel : ObservableObject
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-            bitmap.DecodePixelWidth = 320;
+            bitmap.DecodePixelWidth = 480;
             bitmap.UriSource = new Uri(path, UriKind.Absolute);
             bitmap.EndInit();
             bitmap.Freeze();

@@ -2,50 +2,54 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
-    <Grid Margin="22,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Style="{StaticResource PageColumn}">
             <TextBlock Style="{StaticResource PageTitle}" Text="Accounts" />
-            <TextBlock Style="{StaticResource MutedText}" Margin="0,2,0,0" TextWrapping="Wrap"
-                       Text="Choose which Steam accounts receive shortcuts and are used to detect what is already in Steam. The most recently used account is marked ★." />
-        </StackPanel>
+            <TextBlock Style="{StaticResource BodyText}" Margin="0,6,0,14" Foreground="{DynamicResource MutedBrush}"
+                       Text="Games are added to every Steam account you check." />
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Accounts}">
+            <ItemsControl ItemsSource="{Binding Accounts}" Focusable="False">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <ui:Card Style="{StaticResource SgmCard}" Margin="0,0,0,7" Padding="12,10">
-                            <CheckBox Style="{StaticResource SgmCheckBox}"
-                                      IsChecked="{Binding IsChecked, Mode=TwoWay}">
-                                <TextBlock Foreground="{DynamicResource TextBrush}" FontSize="13"
-                                           Text="{Binding Display}" />
-                            </CheckBox>
-                        </ui:Card>
+                        <CheckBox Style="{StaticResource SgmCheckBox}" Margin="-12,0" Padding="12,10"
+                                  AutomationProperties.Name="{Binding Name}"
+                                  IsChecked="{Binding IsChecked, Mode=TwoWay}">
+                            <StackPanel Orientation="Horizontal">
+                                <Grid Width="44" Height="44" Background="{DynamicResource TileBrush}">
+                                    <ui:SymbolIcon Symbol="Person24" FontSize="22" Foreground="{DynamicResource MutedBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Image Source="{Binding Avatar}" Stretch="UniformToFill"
+                                           RenderOptions.BitmapScalingMode="HighQuality" />
+                                </Grid>
+                                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource SettingLabel}" Text="{Binding Name}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                        <TextBlock Style="{StaticResource MutedText}" Text="{Binding Id}" />
+                                        <TextBlock Style="{StaticResource MutedText}" Margin="12,0,0,0"
+                                                   Foreground="{DynamicResource LinkBrush}" Text="Last signed in"
+                                                   Visibility="{Binding IsRecent, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </CheckBox>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-        </ScrollViewer>
+            <TextBlock Style="{StaticResource BodyText}" Text="No Steam accounts found. Sign in to Steam once, then restart this app."
+                       Visibility="{Binding Accounts.Count, Converter={StaticResource ZeroToVis}}" />
 
-        <ui:Card Grid.Row="2" Style="{StaticResource SgmCard}" Margin="0,12,0,0">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <TextBlock Style="{StaticResource SectionTitle}" Text="Remove system junk" />
-                    <TextBlock Style="{StaticResource SmallMutedText}" Margin="0,2,0,0" TextWrapping="Wrap"
-                               Text="Drops OS / UWP noise entries that were imported into the checked accounts." />
-                </StackPanel>
-                <ui:Button Grid.Column="1" Style="{StaticResource SgmSecondaryButton}" Height="34" VerticalAlignment="Center"
-                           Content="Remove System Junk From Checked" Command="{Binding PruneCommand}" />
-            </Grid>
-        </ui:Card>
-    </Grid>
+            <TextBlock Style="{StaticResource PageSection}" Text="CLEAN UP" />
+            <Border Style="{StaticResource SettingRow}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource SgmButton}" VerticalAlignment="Center"
+                            Content="Remove" Command="{Binding PruneCommand}" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,24,0">
+                        <TextBlock Style="{StaticResource SettingLabel}" Text="Remove system shortcuts" />
+                        <TextBlock Style="{StaticResource MutedText}" Margin="0,3,0,0"
+                                   Text="Removes Windows apps and tools that were added by mistake." />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

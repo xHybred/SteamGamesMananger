@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:local="clr-namespace:Sgm.App.Views"
-        Title="Match Artwork"
-        PrimaryButtonText="Use Selected"
-        CloseButtonText="Close"
+        Title="Match artwork"
+        PrimaryButtonText="Use this one"
+        CloseButtonText="Cancel"
         DefaultButton="Primary"
         DialogMaxWidth="520"
         DialogWidth="500">
@@ -22,25 +22,23 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TextBlock x:Name="AutoInfo" Grid.Row="0" Style="{StaticResource SmallMutedText}"
-                   TextWrapping="Wrap" Margin="0,0,0,8" />
+        <TextBlock x:Name="AutoInfo" Grid.Row="0" Style="{StaticResource MutedText}" Margin="0,0,0,12" />
 
-        <Border Grid.Row="1" Background="{DynamicResource CardBrush}" CornerRadius="6">
+        <Border Grid.Row="1" Background="{DynamicResource WellBrush}" CornerRadius="3" MinHeight="120">
             <Grid>
                 <ListBox x:Name="CandidateList" Background="Transparent" BorderThickness="0"
                          Margin="6" Foreground="{DynamicResource TextBrush}"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         FocusVisualStyle="{x:Null}">
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
-                            <Setter Property="Padding" Value="8,6" />
+                            <Setter Property="Padding" Value="10,9" />
                             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual}" />
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">
-                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="2" Padding="{TemplateBinding Padding}">
                                             <ContentPresenter />
                                         </Border>
                                         <ControlTemplate.Triggers>
@@ -48,7 +46,7 @@
                                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}" />
                                             </Trigger>
                                             <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PrimaryFill}" />
                                                 <Setter Property="Foreground" Value="{DynamicResource AccentInkBrush}" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
@@ -57,11 +55,19 @@
                             </Setter>
                         </Style>
                     </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Margin="12,0,0,0" Opacity="0.75" Text="{Binding ReleaseDate}" />
+                                <TextBlock TextTrimming="CharacterEllipsis" Text="{Binding Name}" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
                 </ListBox>
                 <TextBlock x:Name="EmptyText" Visibility="Collapsed"
                            Style="{StaticResource MutedText}" TextWrapping="Wrap"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
-                           Text="No SteamGridDB results (key missing, or no match was found)." />
+                           Text="Nothing found on SteamGridDB. Check that your key is set in Settings." />
             </Grid>
         </Border>
     </Grid>

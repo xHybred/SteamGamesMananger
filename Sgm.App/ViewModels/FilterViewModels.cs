@@ -1,3 +1,5 @@
+using System.IO;
+using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Sgm.App.ViewModels;
@@ -21,10 +23,6 @@ public sealed partial class LauncherChipViewModel : ObservableObject
         _onChanged = onChanged;
     }
 
-    public string Display => Count > 0 ? $"{Label} [{Count}]" : Label;
-
-    partial void OnCountChanged(int value) => OnPropertyChanged(nameof(Display));
-
     partial void OnIsOnChanged(bool value) => _onChanged();
 }
 
@@ -32,19 +30,21 @@ public sealed partial class LauncherChipViewModel : ObservableObject
 public sealed partial class AccountItemViewModel : ObservableObject
 {
     public string UserDir { get; }
-    public string Label { get; }
+    public string Id { get; }
+    public string Name { get; }
+    public BitmapImage? Avatar { get; }
     public bool IsRecent { get; }
 
     [ObservableProperty] private bool _isChecked = true;
 
-    public AccountItemViewModel(string userDir, string label, bool isRecent)
+    public AccountItemViewModel(string userDir, string name, BitmapImage? avatar, bool isRecent)
     {
         UserDir = userDir;
-        Label = label;
+        Id = Path.GetFileName(userDir);
+        Name = name;
+        Avatar = avatar;
         IsRecent = isRecent;
     }
-
-    public string Display => IsRecent ? $"\u2605 {Label}" : Label;
 }
 
 /// <summary>A grid row of tiles, so the grid ListBox can virtualize rows.</summary>

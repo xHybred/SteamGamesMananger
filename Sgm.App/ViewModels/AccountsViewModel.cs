@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
+using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sgm.Core.Logging;
@@ -31,8 +32,10 @@ public sealed partial class AccountsViewModel : ObservableObject
             var result = new List<AccountItemViewModel>();
             foreach (var dir in SteamPaths.ResolveAllUserDirs(steamDir))
             {
-                var label = SteamWriter.AccountLabel(steamDir, dir, users);
-                result.Add(new AccountItemViewModel(dir, label, Path.GetFileName(dir) == recent));
+                var id = Path.GetFileName(dir);
+                var user = users.FirstOrDefault(u => u.AccountId == id);
+                var name = user == null ? id : user.Persona.Length > 0 ? user.Persona : user.Account;
+                result.Add(new AccountItemViewModel(dir, name, LoadAvatar(steamDir, id), id == recent));
             }
             return result;
         });
@@ -48,6 +51,12 @@ public sealed partial class AccountsViewModel : ObservableObject
 
         _shell.SetAccounts(list);
     }
+
+    /// <summary>Steam names cached avatars after the 64-bit id, which is the account id plus a fixed offset.</summary>
+    private static BitmapImage? LoadAvatar(string steamDir, string accountId)
+        => ulong.TryParse(accountId, out var id)
+            ? GameItemViewModel.LoadImage(Path.Combine(steamDir, "config", "avatarcache", $"{id + 76561197960265728}.png"))
+            : null;
 
     private void OnAccountPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -79,7 +88,7 @@ public sealed partial class AccountsViewModel : ObservableObject
         _shell.RefreshSteamRunning();
         if (_shell.SteamRunning && !_shell.Settings.Force)
         {
-            _shell.Flash("Failed. Close Steam.", isError: true);
+            _shell.Flash("Close Steam first.", isError: true);
             return;
         }
 
@@ -89,13 +98,21 @@ public sealed partial class AccountsViewModel : ObservableObject
 
         try
         {
+            var total = 0;
+            var failed = false;
             foreach (var dir in accounts)
             {
                 var dir1 = dir;
-                var (_, _, error) = await Task.Run(() => SteamWriter.PruneAccount(dir1));
-                if (error != null)
-                    AppLog.Error($"[{Path.GetFileName(dir)}] prune failed: {error}");
+                var (removed, _, error) = await Task.Run(() => SteamWriter.PruneAccount(dir1));
+                total += removed;
+                if (error == null)
+                    continue;
+                failed = true;
+                AppLog.Error($"[{Path.GetFileName(dir)}] prune failed: {error}");
             }
+            _shell.Flash(failed ? "Some shortcuts couldn't be removed. See the log for details."
+                : total == 0 ? "Nothing to remove."
+                : total == 1 ? "Removed 1 shortcut." : $"Removed {total} shortcuts.", isError: failed);
 
             await _shell.Library.RefreshStatesAsync();
             _shell.Library.ApplyFilterPublic();

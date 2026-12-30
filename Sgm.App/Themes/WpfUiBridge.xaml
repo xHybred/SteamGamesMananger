@@ -63,9 +63,9 @@
     <SolidColorBrush x:Key="CardStrokeColorDefaultSolidBrush" Color="{DynamicResource CardEdgeColor}" />
     <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardEdgeColor}" />
     <SolidColorBrush x:Key="ButtonBorderBrush" Color="{DynamicResource CardEdgeColor}" />
-    <SolidColorBrush x:Key="TextControlBorderBrush" Color="{DynamicResource DimColor}" />
+    <SolidColorBrush x:Key="TextControlBorderBrush" Color="{DynamicResource CardEdgeColor}" />
     <SolidColorBrush x:Key="TextControlFocusedBorderBrush" Color="{DynamicResource AccentColor}" />
-    <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="{DynamicResource DimColor}" />
+    <SolidColorBrush x:Key="TextControlElevationBorderBrush" Color="{DynamicResource CardEdgeColor}" />
     <SolidColorBrush x:Key="FocusStrokeColorOuterBrush" Color="{DynamicResource AccentColor}" />
     <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="{DynamicResource TextStrongColor}" />
     <Color x:Key="KeyboardFocusBorderColor">#FF1A9FFF</Color>
@@ -89,7 +89,7 @@
     <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="{DynamicResource DimColor}" />
     <SolidColorBrush x:Key="TextFillColorInverseBrush" Color="{DynamicResource AccentInkColor}" />
     <Color x:Key="TextPlaceholderColor">#FF556772</Color>
-    <SolidColorBrush x:Key="TextPlaceholderColorBrush" Color="{DynamicResource DimColor}" />
+    <SolidColorBrush x:Key="TextPlaceholderColorBrush" Color="{DynamicResource MutedColor}" />
     <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="{DynamicResource AccentInkColor}" />
     <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="{DynamicResource AccentInkColor}" />
     <SolidColorBrush x:Key="TextOnAccentFillColorDisabledBrush" Color="{DynamicResource DimColor}" />
@@ -137,6 +137,9 @@
     <SolidColorBrush x:Key="SystemFillColorSolidNeutralBackgroundBrush" Color="{DynamicResource WellColor}" />
     <SolidColorBrush x:Key="SystemFillColorSolidAttentionBackgroundBrush" Color="{DynamicResource WellColor}" />
 
+    <SolidColorBrush x:Key="SnackBarBackground" Color="{DynamicResource PanelColor}" />
+    <SolidColorBrush x:Key="SnackBarForeground" Color="{DynamicResource TextStrongColor}" />
+
     <!-- ===== InfoBar ===== -->
     <SolidColorBrush x:Key="InfoBarBorderBrush" Color="{DynamicResource CardEdgeColor}" />
     <SolidColorBrush x:Key="InfoBarInformationalSeverityBackgroundBrush" Color="{DynamicResource WellColor}" />
@@ -150,13 +153,13 @@
 
     <!-- ===== Text input (ui:TextBox / ui:PasswordBox) ===== -->
     <SolidColorBrush x:Key="TextControlForeground" Color="{DynamicResource TextColor}" />
-    <SolidColorBrush x:Key="TextControlBackground" Color="{DynamicResource CardColor}" />
+    <SolidColorBrush x:Key="TextControlBackground" Color="{DynamicResource WellColor}" />
     <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{DynamicResource WellColor}" />
-    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{DynamicResource PanelColor}" />
+    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{DynamicResource WellColor}" />
     <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="{DynamicResource WellColor}" />
     <SolidColorBrush x:Key="TextControlForegroundDisabled" Color="{DynamicResource DimColor}" />
     <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="{DynamicResource DimColor}" />
-    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{DynamicResource DimColor}" />
+    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{DynamicResource MutedColor}" />
     <SolidColorBrush x:Key="TextControlButtonForeground" Color="{DynamicResource MutedColor}" />
 
     <!-- ===== Cards (ui:Card / ui:CardControl / ui:CardAction) ===== -->
@@ -174,7 +177,7 @@
     <SolidColorBrush x:Key="ControlElevationBorderBrush" Color="{DynamicResource CardEdgeColor}" />
 
     <!-- ===== Buttons (ui:Button) ===== -->
-    <SolidColorBrush x:Key="ButtonBackground" Color="{DynamicResource CardColor}" />
+    <SolidColorBrush x:Key="ButtonBackground" Color="{DynamicResource PanelColor}" />
     <SolidColorBrush x:Key="ButtonForeground" Color="{DynamicResource TextStrongColor}" />
     <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="{DynamicResource PanelHoverColor}" />
     <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="{DynamicResource PanelHoverColor}" />
@@ -183,16 +186,16 @@
     <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="{DynamicResource WellColor}" />
     <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="{DynamicResource DimColor}" />
     <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="{DynamicResource DimColor}" />
-    <SolidColorBrush x:Key="AccentButtonBackground" Color="{DynamicResource AccentColor}" />
-    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="{DynamicResource AccentHoverColor}" />
-    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="{DynamicResource AccentHoverColor}" />
+    <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF2368CF" />
+    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FF2773D9" />
+    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#FF2368CF" />
     <SolidColorBrush x:Key="AccentButtonForeground" Color="{DynamicResource AccentInkColor}" />
     <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="{DynamicResource AccentInkColor}" />
 
     <!-- ===== Content dialog ===== -->
     <SolidColorBrush x:Key="ContentDialogForeground" Color="{DynamicResource TextStrongColor}" />
-    <SolidColorBrush x:Key="ContentDialogBackground" Color="{DynamicResource CardColor}" />
-    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="{DynamicResource PanelColor}" />
+    <SolidColorBrush x:Key="ContentDialogBackground" Color="{DynamicResource SidebarColor}" />
+    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="{DynamicResource SidebarColor}" />
     <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="{DynamicResource OverlayFadeColor}" />
 
 </ResourceDictionary>

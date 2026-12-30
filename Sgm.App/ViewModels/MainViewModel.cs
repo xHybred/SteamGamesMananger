@@ -69,6 +69,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (SteamDir == null)
             {
                 SteamMissing = true;
+                Library.SteamStatusText = "Steam wasn't found";
                 Sgm.Core.Logging.AppLog.Warn("Steam install not found; library scanning is unavailable.");
                 return;
             }
@@ -81,7 +82,7 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             Sgm.Core.Logging.AppLog.Error($"Initialization failed: {ex}");
-            Library.SummaryText = "Scan failed. See log for details.";
+            Flash("Scan failed. See the log for details.", isError: true);
         }
         finally
         {
@@ -177,12 +178,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void Flash(string message, bool isError = false)
     {
-        _snackbar.Show(
-            "Steam Games Manager",
-            message,
-            isError ? ControlAppearance.Danger : ControlAppearance.Success,
-            null,
-            TimeSpan.FromSeconds(4));
+        var icon = new SymbolIcon(isError ? SymbolRegular.ErrorCircle24 : SymbolRegular.CheckmarkCircle24);
+        icon.SetResourceReference(IconElement.ForegroundProperty, isError ? "BadBrush" : "GoodBrush");
+
+        // An empty title would still take up a line.
+        _snackbar.Show(null!, message, ControlAppearance.Secondary, icon, TimeSpan.FromSeconds(4));
     }
 
     public void SetAccounts(IReadOnlyList<AccountItemViewModel> accounts)

@@ -6,237 +6,156 @@
              d:DataContext="{d:DesignInstance Type=vm:LibraryViewModel}"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d">
+             mc:Ignorable="d"
+             Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}"
+             ButtonBase.Click="OnButtonClick">
 
-    <Grid Margin="22,16,22,14">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="248" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <TextBlock Style="{StaticResource PageTitle}" Text="Non-Steam Games" />
-                <TextBlock Style="{StaticResource MutedText}" Margin="0,2,0,0"
-                           Text="{Binding SummaryText}" />
-
-                <Border Margin="0,8,0,0" Padding="10,6" CornerRadius="4"
-                        Background="{DynamicResource WellBrush}"
-                        BorderBrush="{DynamicResource WarnBrush}" BorderThickness="1"
-                        Visibility="{Binding Shell.SteamMissing, Converter={StaticResource BoolToVis}}">
-                    <StackPanel Orientation="Horizontal">
-                        <ui:SymbolIcon Symbol="Warning24" FontSize="14" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource WarnBrush}" />
-                        <TextBlock Margin="8,0,0,0" VerticalAlignment="Center"
-                                   Style="{StaticResource SmallMutedText}"
-                                   Text="Steam was not found. Library scanning and shortcut writing are unavailable until Steam is installed." />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <ui:TextBox x:Name="SearchBox" Style="{StaticResource SgmSearchBox}" Width="220" VerticalAlignment="Center"
-                            PlaceholderText="Search games... (Ctrl+F)" ClearButtonEnabled="True"
+        <Border Background="{DynamicResource SidebarFill}" BorderThickness="0,0,1,0"
+                BorderBrush="{DynamicResource ChromeBrush}">
+            <DockPanel Margin="10,12,10,10">
+                <ui:TextBox x:Name="SearchBox" DockPanel.Dock="Top" Style="{StaticResource SgmSearchBox}"
+                            PlaceholderText="Search" ToolTip="Ctrl+F" ClearButtonEnabled="True"
                             AutomationProperties.Name="Search games"
                             Icon="{ui:SymbolIcon Search24}"
                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
 
-                <ui:Button Style="{StaticResource SgmSecondaryButton}" Height="30" Margin="8,0,0,0"
-                           Icon="{ui:SymbolIcon ArrowSync24}" Content="Scan Library"
-                           ToolTip="Rescan every launcher (F5)"
-                           Command="{Binding RescanCommand}" />
-                <ui:Button Style="{StaticResource SgmGhostButton}" Height="30" Margin="4,0,0,0"
-                           Content="Cancel" Command="{Binding CancelScanCommand}"
-                           Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionHeader}" Margin="10,20,0,6" Text="GAMES" />
+                        <RadioButton Style="{StaticResource StatusFilter}" Content="All" Tag="{Binding AllCount}"
+                                     IsChecked="{Binding ShowAll}" />
+                        <RadioButton Style="{StaticResource StatusFilter}" Content="Not in Steam" Tag="{Binding NewCount}"
+                                     IsChecked="{Binding ShowNew}" />
+                        <RadioButton Style="{StaticResource StatusFilter}" Content="In Steam" Tag="{Binding InSteamCount}"
+                                     IsChecked="{Binding ShowInSteam}" />
 
-                <ui:Button Style="{StaticResource SgmPrimaryButton}" Height="30" Margin="8,0,0,0"
-                           Command="{Binding AddAllNewCommand}"
-                           ToolTip="Add every new game in the current view to Steam">
-                    <StackPanel Orientation="Horizontal">
-                        <ui:SymbolIcon Symbol="Add24" FontSize="14"
-                                       Visibility="{Binding IsAddingAll, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
-                        <ui:ProgressRing Width="12" Height="12" IsIndeterminate="True" Margin="0,0,6,0"
-                                         Foreground="{DynamicResource AccentInkBrush}"
-                                         Visibility="{Binding IsAddingAll, Converter={StaticResource BoolToVis}}" />
-                        <TextBlock Text="Add All" VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource SectionHeader}" Margin="10,22,0,6" Text="LAUNCHERS" />
+                        <ItemsControl ItemsSource="{Binding Chips}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <ToggleButton Style="{StaticResource LauncherFilter}"
+                                                  AutomationProperties.Name="{Binding Label}"
+                                                  IsChecked="{Binding IsOn, Mode=TwoWay}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Style="{StaticResource LauncherLogo}" Width="16" Height="16"
+                                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                            <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" Text="{Binding Label}" />
+                                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                                       Foreground="{DynamicResource MutedBrush}"
+                                                       Text="{Binding Count, StringFormat=({0})}" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
-                </ui:Button>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
 
-                <Rectangle Width="1" Fill="{DynamicResource CardEdgeBrush}" Opacity="0.5"
-                           Margin="12,4,0,4" VerticalAlignment="Stretch" />
+        <Grid Grid.Column="1" Margin="24,16,8,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-                <StackPanel Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
-                    <StackPanel.Resources>
-                        <!-- Ghost buttons stay flat when disabled instead of picking up WPF UI's Well fill. -->
-                        <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent" />
-                    </StackPanel.Resources>
-                    <ui:Button Style="{StaticResource SgmGhostButton}" Padding="0" Width="28" Height="26"
-                               ToolTip="Launch Steam" AutomationProperties.Name="Launch Steam"
-                               Command="{Binding Shell.LaunchSteamCommand}">
-                        <ui:SymbolIcon Symbol="Play24" FontSize="16" Foreground="{DynamicResource GoodBrush}" />
-                    </ui:Button>
-                    <ui:Button Style="{StaticResource SgmGhostButton}" Padding="0" Width="28" Height="26" Margin="2,0,0,0"
-                               ToolTip="Restart Steam" AutomationProperties.Name="Restart Steam"
-                               Command="{Binding Shell.RestartSteamCommand}">
-                        <ui:SymbolIcon Symbol="ArrowSync24" FontSize="16" Foreground="{DynamicResource WarnBrush}" />
-                    </ui:Button>
-                    <ui:Button Style="{StaticResource SgmGhostButton}" Padding="0" Width="28" Height="26" Margin="2,0,0,0"
-                               ToolTip="Close Steam" AutomationProperties.Name="Close Steam"
-                               Command="{Binding Shell.CloseSteamCommand}">
-                        <ui:SymbolIcon Symbol="Dismiss24" FontSize="16" Foreground="{DynamicResource BadBrush}" />
-                    </ui:Button>
+            <Grid Margin="0,0,10,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Style="{StaticResource SectionHeader}" FontSize="14">
+                    <Run Text="NON-STEAM GAMES" />
+                    <Run Foreground="{DynamicResource MutedBrush}" FontWeight="Normal"
+                         Text="{Binding Games.Count, Mode=OneWay, StringFormat=({0})}" />
+                </TextBlock>
+                <Border Grid.Column="1" Style="{StaticResource Hairline}" Margin="14,1,14,0" VerticalAlignment="Center" />
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Border Style="{StaticResource SegmentGroup}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource SegmentButton}" GroupName="Density"
+                                         Content="Compact" IsChecked="{Binding IsCompactView}" />
+                            <RadioButton Style="{StaticResource SegmentButton}" GroupName="Density"
+                                         Content="Normal" IsChecked="{Binding IsNormalView}" />
+                            <RadioButton Style="{StaticResource SegmentButton}" GroupName="Density"
+                                         Content="Large" IsChecked="{Binding IsLargeView}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SegmentGroup}" Margin="8,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource SegmentButton}" GroupName="ViewMode"
+                                         ToolTip="Grid view" AutomationProperties.Name="Grid view"
+                                         IsChecked="{Binding IsGridView}">
+                                <ui:SymbolIcon Style="{StaticResource ButtonIcon}" Symbol="Grid24" />
+                            </RadioButton>
+                            <RadioButton Style="{StaticResource SegmentButton}" GroupName="ViewMode"
+                                         ToolTip="List view" AutomationProperties.Name="List view"
+                                         IsChecked="{Binding IsListView}">
+                                <ui:SymbolIcon Style="{StaticResource ButtonIcon}" Symbol="TextBulletListLtr24" />
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
+                    <Button Style="{StaticResource SgmPrimaryButton}" Margin="12,0,0,0"
+                            Command="{Binding AddAllNewCommand}">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Style="{StaticResource ButtonIcon}" Symbol="Add24" />
+                            <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding AddAllText}" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
-            </StackPanel>
-        </Grid>
+            </Grid>
 
-        <!-- Toolbar: steam pill, view/density, flash -->
-        <Grid Grid.Row="1" Margin="0,0,0,10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0" Background="{DynamicResource WellBrush}" CornerRadius="4"
-                    Padding="10,5" VerticalAlignment="Center"
-                    ToolTip="Green means Steam is closed and shortcuts can be written safely. Red means Steam is running.">
-                <StackPanel Orientation="Horizontal">
-                    <Ellipse Width="9" Height="9" VerticalAlignment="Center">
-                        <Ellipse.Style>
-                            <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="{DynamicResource GoodBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SteamRunning}" Value="True">
-                                        <Setter Property="Fill" Value="{DynamicResource BadBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Ellipse.Style>
-                    </Ellipse>
-                    <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="11"
-                               Foreground="{DynamicResource TextBrush}" Text="{Binding SteamStatusText}" />
-                </StackPanel>
+            <Border Grid.Row="1" Margin="0,4,16,8" Padding="14,10" CornerRadius="3"
+                    Background="{DynamicResource WellBrush}"
+                    Visibility="{Binding Shell.SteamMissing, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <ui:SymbolIcon Symbol="Warning24" FontSize="18" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource WarnBrush}" />
+                    <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource BodyText}"
+                               Text="Steam wasn't found. Install Steam, then restart this app." />
+                </DockPanel>
             </Border>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
-                <Border Background="{DynamicResource WellBrush}" CornerRadius="4" Padding="2">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton Style="{StaticResource SegmentButton}" GroupName="ViewMode"
-                                     ToolTip="List view" IsChecked="{Binding IsListView, Mode=OneWay}"
-                                     Command="{Binding SetListViewCommand}">
-                            <ui:SymbolIcon Symbol="TextBulletListLtr24" FontSize="12" />
-                        </RadioButton>
-                        <RadioButton Style="{StaticResource SegmentButton}" GroupName="ViewMode" Margin="2,0,0,0"
-                                     ToolTip="Grid view" IsChecked="{Binding IsGridView, Mode=OneWay}"
-                                     Command="{Binding SetGridViewCommand}">
-                            <ui:SymbolIcon Symbol="Grid24" FontSize="12" />
-                        </RadioButton>
-                    </StackPanel>
-                </Border>
-
-                <Border Background="{DynamicResource WellBrush}" CornerRadius="4" Padding="2" Margin="6,0,0,0">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton Style="{StaticResource SegmentButton}" GroupName="Density"
-                                     Content="Compact" IsChecked="{Binding IsCompactView, Mode=OneWay}"
-                                     Command="{Binding SetCompactViewCommand}" />
-                        <RadioButton Style="{StaticResource SegmentButton}" GroupName="Density" Margin="2,0,0,0"
-                                     Content="Normal" IsChecked="{Binding IsNormalView, Mode=OneWay}"
-                                     Command="{Binding SetNormalViewCommand}" />
-                        <RadioButton Style="{StaticResource SegmentButton}" GroupName="Density" Margin="2,0,0,0"
-                                     Content="Large" IsChecked="{Binding IsLargeView, Mode=OneWay}"
-                                     Command="{Binding SetLargeViewCommand}" />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-
-        </Grid>
-
-        <!-- Launcher chips -->
-        <ItemsControl Grid.Row="2" ItemsSource="{Binding Chips}" Margin="0,0,0,10">
-            <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <WrapPanel />
-                </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                    <ToggleButton Style="{StaticResource ChipToggle}" Margin="0,0,6,6"
-                                  IsChecked="{Binding IsOn, Mode=TwoWay}"
-                                  Content="{Binding Display}" />
-                </DataTemplate>
-            </ItemsControl.ItemTemplate>
-        </ItemsControl>
-
-        <!-- Games -->
-        <Grid Grid.Row="3">
-            <ui:ProgressRing Width="30" Height="30" IsIndeterminate="True"
-                             HorizontalAlignment="Center" VerticalAlignment="Center"
-                             Visibility="{Binding ShowBusy, Converter={StaticResource BoolToVis}}" />
-
-            <ListBox x:Name="ListGames" Background="Transparent" BorderThickness="0"
-                     ItemsSource="{Binding Games}" ItemTemplate="{StaticResource GameRowTemplate}"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                     VirtualizingPanel.ScrollUnit="Pixel"
-                     Visibility="{Binding IsListView, Converter={StaticResource BoolToVis}}">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="Padding" Value="0" />
-                        <Setter Property="Margin" Value="0" />
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <ContentPresenter />
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-            </ListBox>
-
-            <ListBox x:Name="GridGames" Background="Transparent" BorderThickness="0"
+            <!-- Tiles carry their own margin inside the list, so they can grow on hover without being cut off. -->
+            <ListBox x:Name="GridGames" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                     Margin="-10,0,0,0" Focusable="False"
+                     SizeChanged="OnGridSizeChanged"
                      ItemsSource="{Binding GameRows}" ItemTemplate="{StaticResource GameRowStripTemplate}"
+                     ItemContainerStyle="{StaticResource PlainListItem}"
+                     KeyboardNavigation.TabNavigation="Continue"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                      VirtualizingPanel.ScrollUnit="Pixel"
-                     Visibility="{Binding IsGridView, Converter={StaticResource BoolToVis}}">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="Padding" Value="0" />
-                        <Setter Property="Margin" Value="0" />
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <ContentPresenter />
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-            </ListBox>
+                     Visibility="{Binding IsGridView, Converter={StaticResource BoolToVis}}" />
 
-            <Border Background="{DynamicResource WellBrush}" CornerRadius="8"
-                    Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
-                    <ui:SymbolIcon Symbol="Library24" FontSize="40"
-                               Foreground="{DynamicResource DimBrush}" />
-                    <TextBlock Style="{StaticResource MutedText}" Margin="0,10,0,0" TextAlignment="Center"
-                               Text="No games match the current filters.&#x0a;Press Scan Library or enable a launcher chip." />
-                </StackPanel>
-            </Border>
+            <ListBox x:Name="ListGames" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                     Margin="-10,0,0,0" Padding="0,6,6,10" Focusable="False"
+                     ItemsSource="{Binding Games}" ItemTemplate="{StaticResource GameRowTemplate}"
+                     ItemContainerStyle="{StaticResource PlainListItem}"
+                     KeyboardNavigation.TabNavigation="Continue"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     Visibility="{Binding IsListView, Converter={StaticResource BoolToVis}}" />
+
+            <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}">
+                <ui:SymbolIcon Symbol="Games24" FontSize="44" Foreground="{DynamicResource DimBrush}" />
+                <TextBlock Style="{StaticResource SettingLabel}" Margin="0,14,0,0" FontSize="16"
+                           TextAlignment="Center" Text="No games to show" />
+                <TextBlock Style="{StaticResource MutedText}" Margin="0,6,0,0" MaxWidth="320" FontSize="13"
+                           TextAlignment="Center" Text="{Binding EmptyHint}" />
+            </StackPanel>
         </Grid>
     </Grid>
 </UserControl>

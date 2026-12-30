@@ -23,8 +23,8 @@ public class SettingsStoreTests
         }, d.Sources);
         Assert.True(d.Overwrite);
         Assert.True(d.CheckForUpdatesOnLaunch);
-        Assert.Equal("list", d.View);
-        Assert.Equal("compact", d.Density);
+        Assert.Equal("grid", d.View);
+        Assert.Equal("normal", d.Density);
         Assert.Equal("steam", d.Theme);
     }
 
@@ -118,11 +118,11 @@ public class SettingsStoreTests
         {
             File.WriteAllText(bad, "{not json");
             var loaded = new SettingsStore(bad).Load();
-            Assert.Equal("list", loaded.View);
+            Assert.Equal("grid", loaded.View);
             Assert.Empty(loaded.Hidden);
 
             File.WriteAllText(bad, "{\"view\": \"-coverflow-\", \"hidden\": [[\"a\"]]}");
-            Assert.Equal("list", new SettingsStore(bad).Load().View);
+            Assert.Equal("grid", new SettingsStore(bad).Load().View);
         }
         finally
         {

@@ -7,8 +7,8 @@ namespace Sgm.Core.Configuration;
 public sealed class AppSettings
 {
     public Dictionary<string, bool> Sources { get; set; } = DefaultSources();
-    public string View { get; set; } = "list";
-    public string Density { get; set; } = "compact";
+    public string View { get; set; } = "grid";
+    public string Density { get; set; } = "normal";
     public bool Artwork { get; set; } = true;
     public bool Overwrite { get; set; } = true;
     public bool Force { get; set; }
@@ -16,8 +16,8 @@ public sealed class AppSettings
     public List<string[]> Hidden { get; set; } = new();
     public string Theme { get; set; } = "steam";
     public bool CheckForUpdatesOnLaunch { get; set; } = true;
-    public double WindowWidth { get; set; } = 1120;
-    public double WindowHeight { get; set; } = 760;
+    public double WindowWidth { get; set; } = 1180;
+    public double WindowHeight { get; set; } = 780;
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
     public bool WindowMaximized { get; set; }

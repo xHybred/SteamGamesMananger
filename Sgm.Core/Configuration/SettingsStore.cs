@@ -111,7 +111,7 @@ public sealed class SettingsStore
         if (obj["check_for_updates_on_launch"] is JsonValue cv && cv.TryGetValue(out bool checkForUpdates))
             state.CheckForUpdatesOnLaunch = checkForUpdates;
 
-        if (!ValidViews.Contains(state.View)) state.View = "list";
+        if (!ValidViews.Contains(state.View)) state.View = "grid";
         if (!ValidThemes.Contains(state.Theme)) state.Theme = "steam";
         if (!ValidDensities.Contains(state.Density)) state.Density = "compact"; // legacy "roomy" maps here
 

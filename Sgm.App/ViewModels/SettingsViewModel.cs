@@ -11,12 +11,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly MainViewModel _shell;
 
     [ObservableProperty] private string _apiKey = "";
-    [ObservableProperty] private string _keyState = "";
+    [ObservableProperty] private string? _keyState;
+    [ObservableProperty] private bool _keyWorks;
     [ObservableProperty] private bool _downloadArtwork = true;
     [ObservableProperty] private bool _overwriteShortcuts = true;
     [ObservableProperty] private bool _writeWhileSteamRunning;
     [ObservableProperty] private bool _checkForUpdatesOnLaunch;
-    [ObservableProperty] private string _hiddenCountText = "0 Hidden Game(s)";
+    [ObservableProperty] private string _hiddenCountText = "No hidden games";
 
     public string CurrentVersionText => _shell.CurrentVersionText;
     public string UpdateStatus => _shell.UpdateStatus;
@@ -43,6 +44,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnApiKeyChanged(string value)
     {
+        KeyState = null;
         _shell.Settings.ApiKey = value.Trim();
         _shell.SaveSettings();
     }
@@ -71,15 +73,26 @@ public sealed partial class SettingsViewModel : ObservableObject
         _shell.SaveSettings();
     }
 
-    public void SetHiddenCount(int count) => HiddenCountText = $"{count} Hidden Game(s)";
+    public void SetHiddenCount(int count)
+    {
+        HiddenCountText = count switch
+        {
+            0 => "No hidden games",
+            1 => "1 hidden game",
+            _ => $"{count} hidden games",
+        };
+        UnhideAllCommand.NotifyCanExecuteChanged();
+    }
 
     [RelayCommand]
     private async Task ValidateAsync()
     {
+        KeyState = null;
+        KeyWorks = false;
         var key = _shell.ApiKey();
         if (string.IsNullOrWhiteSpace(key))
         {
-            KeyState = "Enter a key first";
+            KeyState = "Paste a key first.";
             return;
         }
 
@@ -90,16 +103,19 @@ public sealed partial class SettingsViewModel : ObservableObject
                 var client = new SteamGridDbClient(key);
                 client.Validate();
             });
-            KeyState = "Valid \u2713";
+            KeyWorks = true;
+            KeyState = "This key works.";
         }
         catch (Exception ex)
         {
-            KeyState = "Invalid";
+            KeyState = "This key didn't work.";
             AppLog.Warn($"SteamGridDB key invalid: {ex.Message}");
         }
     }
 
-    [RelayCommand]
+    private bool HasHidden() => _shell.Settings.Hidden.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(HasHidden))]
     private void UnhideAll()
     {
         _shell.Settings.Hidden.Clear();

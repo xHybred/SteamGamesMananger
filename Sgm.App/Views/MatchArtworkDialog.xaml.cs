@@ -10,14 +10,13 @@ public partial class MatchArtworkDialog : ContentDialog
         public int Id { get; init; }
         public string Name { get; init; } = "";
         public string ReleaseDate { get; init; } = "";
-        public string Display => string.IsNullOrEmpty(ReleaseDate) ? Name : $"{Name}  \u00B7  {ReleaseDate}";
     }
 
     public MatchArtworkDialog(string gameName, IReadOnlyList<Candidate> candidates, string autoInfo)
     {
         InitializeComponent();
 
-        Title = $"Match Artwork \u2014 {gameName}";
+        Title = $"Match artwork for {gameName}";
         IsPrimaryButtonEnabled = candidates.Count > 0;
 
         AutoInfo.Text = autoInfo;

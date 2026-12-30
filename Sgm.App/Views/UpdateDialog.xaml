@@ -16,11 +16,10 @@
     </ui:ContentDialog.Style>
 
     <StackPanel>
-        <TextBlock x:Name="MessageText" Style="{StaticResource BodyText}"
-                   TextWrapping="Wrap" LineHeight="19" />
+        <TextBlock x:Name="MessageText" Style="{StaticResource BodyText}" />
         <ProgressBar x:Name="DownloadProgress" Height="4" Margin="0,14,0,0"
                      Minimum="0" Maximum="100" Visibility="Collapsed" />
-        <TextBlock x:Name="StatusText" Style="{StaticResource SmallMutedText}"
+        <TextBlock x:Name="StatusText" Style="{StaticResource MutedText}"
                    Margin="0,6,0,0" Visibility="Collapsed" />
     </StackPanel>
 </ui:ContentDialog>

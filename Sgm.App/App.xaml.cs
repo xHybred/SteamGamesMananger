@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Sgm.App.Services;
 using Sgm.App.ViewModels;
@@ -6,7 +6,6 @@ using Sgm.App.Views;
 using Sgm.Core.Configuration;
 using Sgm.Core.Logging;
 using Wpf.Ui;
-using Wpf.Ui.DependencyInjection;
 using ThemeService = Sgm.App.Services.ThemeService;
 
 namespace Sgm.App;
@@ -76,28 +75,25 @@ public partial class App : Application
         services.AddSingleton<SettingsStore>();
         services.AddSingleton(sp => sp.GetRequiredService<SettingsStore>().Load());
 
-        // WPF-UI shell services
         services.AddSingleton<ISnackbarService, SnackbarService>();
-        services.AddNavigationViewPageProvider();
-        services.AddSingleton<INavigationService, NavigationService>();
 
         // Application view model (owns the per-view view models)
         services.AddSingleton<MainViewModel>();
 
         // Pages: each view is created with the matching view model as its DataContext.
-        services.AddTransient(sp => new LibraryView
+        services.AddSingleton(sp => new LibraryView
         {
             DataContext = sp.GetRequiredService<MainViewModel>().Library,
         });
-        services.AddTransient(sp => new AccountsView
+        services.AddSingleton(sp => new AccountsView
         {
             DataContext = sp.GetRequiredService<MainViewModel>().AccountsVm,
         });
-        services.AddTransient(sp => new SettingsView
+        services.AddSingleton(sp => new SettingsView
         {
             DataContext = sp.GetRequiredService<MainViewModel>().SettingsVm,
         });
-        services.AddTransient(sp => new HelpView
+        services.AddSingleton(sp => new HelpView
         {
             DataContext = sp.GetRequiredService<MainViewModel>().HelpVm,
         });

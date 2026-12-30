@@ -1,7 +1,8 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Sgm.App.ViewModels;
 using Sgm.App.Views;
@@ -12,51 +13,50 @@ using Wpf.Ui.Controls;
 
 namespace Sgm.App;
 
-/// <summary>Fluent (WPF-UI) shell window driven by WPF-UI navigation.</summary>
 public partial class MainWindow : FluentWindow
 {
     private const string BrandLink = "https://linktr.ee/Hybred";
 
-    private readonly INavigationService _navigation;
+    private readonly Dictionary<object, FrameworkElement> _pages;
+    private readonly LibraryView _library;
 
-    public MainWindow(MainViewModel viewModel, INavigationService navigation, ISnackbarService snackbar)
+    public MainWindow(MainViewModel viewModel, ISnackbarService snackbar,
+        LibraryView library, AccountsView accounts, SettingsView settings, HelpView help)
     {
-        _navigation = navigation;
-
         InitializeComponent();
         DataContext = viewModel;
 
-        RestoreWindowBounds(viewModel.Settings);
+        _library = library;
+        _pages = new Dictionary<object, FrameworkElement>
+        {
+            [LibraryTab] = library,
+            [AccountsTab] = accounts,
+            [SettingsTab] = settings,
+            [HelpTab] = help,
+        };
+        LibraryTab.IsChecked = true;
 
-        _navigation.SetNavigationControl(NavView);
+        RestoreWindowBounds(viewModel.Settings);
         snackbar.SetSnackbarPresenter(SnackbarPresenter);
 
-        Loaded += OnLoaded;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnTabChecked(object sender, RoutedEventArgs e)
     {
-        _navigation.Navigate(typeof(LibraryView));
+        PageHost.Content = _pages[sender];
+        PageHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
     }
 
-    /// <summary>Ctrl+F reaches the search box even when focus sits on the window chrome.</summary>
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.F || Keyboard.Modifiers != ModifierKeys.Control)
             return;
 
         e.Handled = true;
-
-        if (LibraryView.Current is { IsLoaded: true } view)
-        {
-            view.FocusSearch();
-            return;
-        }
-
-        _navigation.Navigate(typeof(LibraryView));
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => LibraryView.Current?.FocusSearch());
+        LibraryTab.IsChecked = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, _library.FocusSearch);
     }
 
     private void OnBrandClick(object sender, RoutedEventArgs e)

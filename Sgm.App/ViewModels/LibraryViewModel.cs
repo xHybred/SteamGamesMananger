@@ -41,25 +41,31 @@ public sealed partial class LibraryViewModel : ObservableObject
     [ObservableProperty] private bool _isCompactView = true;
     [ObservableProperty] private bool _isNormalView;
     [ObservableProperty] private bool _isLargeView;
-    [ObservableProperty] private double _rowThumbWidth = 28;
-    [ObservableProperty] private double _rowThumbHeight = 40;
-    [ObservableProperty] private double _rowFontSize = 11;
-    [ObservableProperty] private double _rowButtonHeight = 26;
-    [ObservableProperty] private double _tileCoverWidth = 120;
-    [ObservableProperty] private double _tileCoverHeight = 160;
-    [ObservableProperty] private double _tileTitleFontSize = 11;
-    [ObservableProperty] private double _tileMetaFontSize = 9;
-    [ObservableProperty] private double _tileIconFontSize = 11;
-    [ObservableProperty] private double _tileButtonSize = 24;
-    [ObservableProperty] private int _gridColumns = 5;
-    [ObservableProperty] private string _summaryText = "Scanning…";
+    [ObservableProperty] private double _rowHeight;
+    [ObservableProperty] private double _rowThumbWidth;
+    [ObservableProperty] private double _rowFontSize;
+    [ObservableProperty] private double _tileWidth;
+    [ObservableProperty] private double _tileHeight;
+    [ObservableProperty] private string _activityText = "Looking for games\u2026";
+    [ObservableProperty] private bool _showAll = true;
+    [ObservableProperty] private bool _showNew;
+    [ObservableProperty] private bool _showInSteam;
+    [ObservableProperty] private int _allCount;
+    [ObservableProperty] private int _inSteamCount;
+    [ObservableProperty] private string _emptyHint = "";
     [ObservableProperty] private bool _isEmpty;
     [ObservableProperty] private bool _steamRunning;
-    [ObservableProperty] private string _steamStatusText = "Steam: \u2014";
+    [ObservableProperty] private string _steamStatusText = "";
     [ObservableProperty] private int _newCount;
+    [ObservableProperty] private int _addableCount;
+    [ObservableProperty] private bool _isScanning;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isInitializing;
-    [ObservableProperty] private bool _isAddingAll;
+
+    private double _gridWidth = 860;
+    private int _gridColumns = 4;
+
+    public string AddAllText => AddableCount > 0 ? $"Add all ({AddableCount})" : "Add all";
 
     /// <summary>True while a scan or the initial library load is running.</summary>
     public bool ShowBusy => IsBusy || IsInitializing;
@@ -102,35 +108,32 @@ public sealed partial class LibraryViewModel : ObservableObject
 
     private void ApplyDensity()
     {
-        if (IsLargeView)
-        {
-            RowThumbWidth = 56; RowThumbHeight = 78; RowFontSize = 13; RowButtonHeight = 34;
-            TileCoverWidth = 188; TileCoverHeight = 250;
-            TileTitleFontSize = 14; TileMetaFontSize = 11; TileIconFontSize = 15; TileButtonSize = 32;
-            GridColumns = 3;
-        }
-        else if (IsNormalView)
-        {
-            RowThumbWidth = 40; RowThumbHeight = 58; RowFontSize = 12; RowButtonHeight = 30;
-            TileCoverWidth = 150; TileCoverHeight = 200;
-            TileTitleFontSize = 12; TileMetaFontSize = 10; TileIconFontSize = 13; TileButtonSize = 28;
-            GridColumns = 4;
-        }
-        else
-        {
-            RowThumbWidth = 28; RowThumbHeight = 40; RowFontSize = 11; RowButtonHeight = 26;
-            TileCoverWidth = 120; TileCoverHeight = 160;
-            TileTitleFontSize = 11; TileMetaFontSize = 9; TileIconFontSize = 11; TileButtonSize = 24;
-            GridColumns = 5;
-        }
+        var density = _shell.Settings.Density;
+        (RowHeight, RowFontSize) = density == "large" ? (84, 15) : density == "normal" ? (62, 14) : (46, 13);
+        RowThumbWidth = Math.Round((RowHeight - 8) * 2 / 3);
+        LayOutGrid();
+    }
 
+    public void SetGridWidth(double width)
+    {
+        _gridWidth = width;
+        LayOutGrid();
+    }
+
+    private void LayOutGrid()
+    {
+        const double gap = 18;
+        var smallest = _shell.Settings.Density switch { "large" => 216.0, "normal" => 164, _ => 128 };
+        _gridColumns = Math.Max(1, (int)((_gridWidth + gap) / (smallest + gap)));
+        TileWidth = Math.Floor((_gridWidth + gap) / _gridColumns - gap);
+        TileHeight = Math.Round(TileWidth * 1.5);
         RebuildRows();
     }
 
-    /// <summary>Re-chunk the grid into rows of <see cref="GridColumns"/> items without rebuilding untouched rows.</summary>
+    /// <summary>Re-chunk the grid into rows of <see cref="_gridColumns"/> items without rebuilding untouched rows.</summary>
     private void RebuildRows()
     {
-        var columns = GridColumns > 0 ? GridColumns : 4;
+        var columns = _gridColumns;
         var rowCount = (Games.Count + columns - 1) / columns;
 
         while (GameRows.Count > rowCount)
@@ -152,6 +155,15 @@ public sealed partial class LibraryViewModel : ObservableObject
         ClearSearchCommand.NotifyCanExecuteChanged();
     }
 
+    // WPF checks the new radio button before it unchecks the old one, so only the last change has the right state.
+    partial void OnShowAllChanged(bool value) => ApplyFilter();
+
+    partial void OnShowNewChanged(bool value) => ApplyFilter();
+
+    partial void OnShowInSteamChanged(bool value) => ApplyFilter();
+
+    partial void OnAddableCountChanged(int value) => OnPropertyChanged(nameof(AddAllText));
+
     partial void OnIsBusyChanged(bool value) => NotifyBusyState();
 
     partial void OnIsInitializingChanged(bool value) => NotifyBusyState();
@@ -172,55 +184,31 @@ public sealed partial class LibraryViewModel : ObservableObject
         ApplyFilter();
     }
 
-    [RelayCommand]
-    private void SetListView()
+    partial void OnIsListViewChanged(bool value) => SaveView(value, "list");
+
+    partial void OnIsGridViewChanged(bool value) => SaveView(value, "grid");
+
+    private void SaveView(bool selected, string view)
     {
-        IsListView = true;
-        IsGridView = false;
-        _shell.Settings.View = "list";
+        if (!selected || _shell.Settings.View == view)
+            return;
+        _shell.Settings.View = view;
         _shell.SaveSettings();
     }
 
-    [RelayCommand]
-    private void SetGridView()
-    {
-        IsGridView = true;
-        IsListView = false;
-        _shell.Settings.View = "grid";
-        _shell.SaveSettings();
-    }
+    partial void OnIsCompactViewChanged(bool value) => SaveDensity(value, "compact");
 
-    [RelayCommand]
-    private void SetCompactView()
+    partial void OnIsNormalViewChanged(bool value) => SaveDensity(value, "normal");
+
+    partial void OnIsLargeViewChanged(bool value) => SaveDensity(value, "large");
+
+    private void SaveDensity(bool selected, string density)
     {
-        IsCompactView = true;
-        IsNormalView = false;
-        IsLargeView = false;
+        if (!selected || _shell.Settings.Density == density)
+            return;
+        _shell.Settings.Density = density;
+        _shell.SaveSettings();
         ApplyDensity();
-        _shell.Settings.Density = "compact";
-        _shell.SaveSettings();
-    }
-
-    [RelayCommand]
-    private void SetNormalView()
-    {
-        IsNormalView = true;
-        IsCompactView = false;
-        IsLargeView = false;
-        ApplyDensity();
-        _shell.Settings.Density = "normal";
-        _shell.SaveSettings();
-    }
-
-    [RelayCommand]
-    private void SetLargeView()
-    {
-        IsLargeView = true;
-        IsCompactView = false;
-        IsNormalView = false;
-        ApplyDensity();
-        _shell.Settings.Density = "large";
-        _shell.SaveSettings();
     }
 
     // ------------------------------------------------------------------ scanning
@@ -230,7 +218,8 @@ public sealed partial class LibraryViewModel : ObservableObject
         if (IsBusy)
             return;
 
-        IsBusy = true;
+        ActivityText = "Looking for games\u2026";
+        IsBusy = IsScanning = true;
         _scanCts = new CancellationTokenSource();
         var token = _scanCts.Token;
         try
@@ -264,7 +253,7 @@ public sealed partial class LibraryViewModel : ObservableObject
         }
         finally
         {
-            IsBusy = false;
+            IsBusy = IsScanning = false;
             _scanCts?.Dispose();
             _scanCts = null;
         }
@@ -324,7 +313,7 @@ public sealed partial class LibraryViewModel : ObservableObject
         {
             game.InSteam = _steamState.Contains(game.Key);
             game.OwnedOnSteam = _steamTitles.Contains(TitleNormalizer.Normalize(game.Name));
-            game.ArtStatus = _artStatus.TryGetValue(game.Key, out var s) ? "Art: " + s : "";
+            game.ArtStatus = _artStatus.TryGetValue(game.Key, out var s) ? s : "";
         }
     }
 
@@ -389,6 +378,7 @@ public sealed partial class LibraryViewModel : ObservableObject
 
         var visible = new List<GameItemViewModel>();
         var newCount = 0;
+        var inSteamCount = 0;
         foreach (var game in _all)
         {
             if (!sources.GetValueOrDefault(game.Source, false))
@@ -397,9 +387,12 @@ public sealed partial class LibraryViewModel : ObservableObject
                 continue;
             if (needle.Length > 0 && !game.Name.ToLowerInvariant().Contains(needle))
                 continue;
-            visible.Add(game);
-            if (!game.InSteam)
+            if (game.InSteam)
+                inSteamCount++;
+            else
                 newCount++;
+            if (ShowAll || ShowNew == !game.InSteam)
+                visible.Add(game);
         }
 
         // Merge every enabled storefront into one alphabetical library.
@@ -408,16 +401,20 @@ public sealed partial class LibraryViewModel : ObservableObject
         Synchronize(Games, visible);
 
         NewCount = newCount;
+        AddableCount = Games.Count(g => !g.InSteam);
+        InSteamCount = inSteamCount;
+        AllCount = newCount + inSteamCount;
+        EmptyHint = needle.Length > 0 ? $"Nothing matches \u201C{SearchText.Trim()}\u201D."
+            : ShowNew && inSteamCount > 0 ? "Every game found is already in Steam."
+            : ShowInSteam && newCount > 0 ? "None of these games are in Steam yet."
+            : "Turn on more launchers on the left, or scan again after installing a game.";
         IsEmpty = Games.Count == 0;
-        SummaryText = $"{Games.Count}/{_all.Count}  \u00B7  {newCount} New";
         AddAllNewCommand.NotifyCanExecuteChanged();
 
         RebuildRows();
 
         foreach (var chip in Chips)
             chip.Count = _sourceCounts.GetValueOrDefault(chip.Source, 0);
-
-        SteamStatusText = SteamRunning ? "Steam: Running" : "Steam: Closed";
     }
 
     /// <summary>
@@ -448,28 +445,21 @@ public sealed partial class LibraryViewModel : ObservableObject
     public void SetSteamRunning(bool running)
     {
         SteamRunning = running;
-        SteamStatusText = running ? "Steam: Running" : "Steam: Closed";
+        SteamStatusText = !running ? "Steam is closed"
+            : _shell.Settings.Force ? "Steam is running"
+            : "Steam is running. Close it to add games.";
     }
 
     // ------------------------------------------------------------------ actions
 
-    private bool CanAddAllNew() => NewCount > 0;
+    private bool CanAddAllNew() => AddableCount > 0;
 
     [RelayCommand(CanExecute = nameof(CanAddAllNew), AllowConcurrentExecutions = true)]
     private async Task AddAllNewAsync()
     {
         var fresh = Games.Where(g => !g.InSteam).ToList();
-        if (fresh.Count == 0)
-            return;
-        IsAddingAll = true;
-        try
-        {
+        if (fresh.Count > 0)
             await AddGamesAsync(fresh);
-        }
-        finally
-        {
-            IsAddingAll = false;
-        }
     }
 
     private bool CanClearSearch() => SearchText.Length > 0;
@@ -517,6 +507,9 @@ public sealed partial class LibraryViewModel : ObservableObject
             await AddGamesAsync(new List<GameItemViewModel> { game });
     }
 
+    private static string CountText(IReadOnlyList<GameItemViewModel> games)
+        => games.Count == 1 ? games[0].Name : $"{games.Count} games";
+
     private async Task AddGamesAsync(IReadOnlyList<GameItemViewModel> games)
     {
         if (IsBusy)
@@ -536,6 +529,7 @@ public sealed partial class LibraryViewModel : ObservableObject
             return;
         }
 
+        ActivityText = $"Adding {CountText(games)}\u2026";
         IsBusy = true;
         try
         {
@@ -543,7 +537,7 @@ public sealed partial class LibraryViewModel : ObservableObject
             SetSteamRunning(_shell.SteamRunning);
             if (_shell.SteamRunning && !_shell.Settings.Force)
             {
-                _shell.Flash("Failed. Close Steam.", isError: true);
+                _shell.Flash("Close Steam first.", isError: true);
                 return;
             }
 
@@ -610,6 +604,7 @@ public sealed partial class LibraryViewModel : ObservableObject
             return;
         }
 
+        ActivityText = $"Removing {CountText(games)}\u2026";
         IsBusy = true;
         try
         {
@@ -617,7 +612,7 @@ public sealed partial class LibraryViewModel : ObservableObject
             SetSteamRunning(_shell.SteamRunning);
             if (_shell.SteamRunning && !_shell.Settings.Force)
             {
-                _shell.Flash("Failed. Close Steam.", isError: true);
+                _shell.Flash("Close Steam first.", isError: true);
                 return;
             }
 
@@ -682,6 +677,7 @@ public sealed partial class LibraryViewModel : ObservableObject
             catch (SteamGridDbException ex)
             {
                 AppLog.Warn($"Art search failed for {game.Name}: {ex.Message}");
+                _shell.Flash("Couldn't search SteamGridDB.", isError: true);
                 return;
             }
         }
