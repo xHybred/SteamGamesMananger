@@ -1,13 +1,25 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
+using Sgm.Core.Artwork;
 using Sgm.Core.Models;
 using Sgm.Core.Scanners.Xbox;
 
 namespace Sgm.Core.Vdf;
 
-/// <summary>Result counts from a merge operation.</summary>
-public sealed record MergeStats(int Added, int Updated, int Skipped);
+/// <summary>
+/// Result of a merge. <paramref name="Changed"/> is false when every shortcut already had the right values.
+/// </summary>
+public sealed record MergeStats(int Added, int Updated, int Skipped, bool Changed);
+
+/// <summary>Identity of a shortcut: its name plus its executable, ignoring quotes, slashes and path casing.</summary>
+public readonly record struct ShortcutKey(string Name, string Exe)
+{
+    public static ShortcutKey For(GameInfo game) => Create(game.Name, game.Exe);
+
+    public static ShortcutKey Create(string name, string exe)
+        => new(name.Trim(), ShortcutStore.Unquoted(exe).Replace('/', '\\').ToLowerInvariant());
+}
 
 /// <summary>Safe load / merge / write for Steam's binary <c>shortcuts.vdf</c>.</summary>
 public static partial class ShortcutStore
@@ -53,22 +65,31 @@ public static partial class ShortcutStore
         return fresh;
     }
 
-    /// <summary>The (AppName, quoted Exe) pair used to match shortcuts, without building a full entry.</summary>
-    public static (string Name, string Exe) NameExe(GameInfo game)
-        => (game.Name, $"\"{UnquotedExe(game.Exe)}\"");
+    internal static string Unquoted(string value) => value.Trim().Trim('"');
 
-    private static string UnquotedExe(string exe)
-    {
-        exe = exe.Trim();
-        if (exe.Length >= 2 && exe[0] == '"' && exe[^1] == '"')
-            exe = exe[1..^1];
-        return exe;
-    }
+    private static string Quoted(string path) => path.Length == 0 ? "" : $"\"{path}\"";
+
+    private static string Text(Dictionary<string, object> entry, string field)
+        => entry.TryGetValue(field, out var value) ? value?.ToString() ?? "" : "";
+
+    public static IEnumerable<Dictionary<string, object>> Entries(Dictionary<string, object> data)
+        => Shortcuts(data).Values.OfType<Dictionary<string, object>>();
+
+    internal static bool HasOptions(Dictionary<string, object> entry, string options)
+        => $" {Text(entry, "LaunchOptions")} ".Contains($" {options} ", StringComparison.OrdinalIgnoreCase);
+
+    internal static ShortcutKey KeyOf(Dictionary<string, object> entry)
+        => ShortcutKey.Create(Text(entry, "AppName"), Text(entry, "Exe"));
+
+    public static uint AppIdOf(Dictionary<string, object> entry)
+        => entry.TryGetValue("appid", out var value) && value is int id && id != 0
+            ? unchecked((uint)id)
+            : AppIdMath.Unsigned(Unquoted(Text(entry, "Exe")), Text(entry, "AppName"));
 
     /// <summary>Build one shortcuts.vdf entry for a game.</summary>
     public static Dictionary<string, object> ToEntry(GameInfo game, int lastPlaytime = 0)
     {
-        var exe = UnquotedExe(game.Exe);
+        var exe = Unquoted(game.Exe);
 
         var tags = new Dictionary<string, object>();
         var sourceTags = game.Tags.Count > 0 ? game.Tags : new List<string> { game.Source };
@@ -79,8 +100,8 @@ public static partial class ShortcutStore
         {
             ["appid"] = AppIdMath.Signed(exe, game.Name),
             ["AppName"] = game.Name,
-            ["Exe"] = $"\"{exe}\"",
-            ["StartDir"] = string.IsNullOrEmpty(game.StartDir) ? "" : $"\"{game.StartDir}\"",
+            ["Exe"] = Quoted(exe),
+            ["StartDir"] = Quoted(Unquoted(game.StartDir)),
             ["icon"] = game.Icon,
             ["ShortcutPath"] = "",
             ["LaunchOptions"] = game.LaunchOptions,
@@ -96,22 +117,6 @@ public static partial class ShortcutStore
         };
     }
 
-    /// <summary>Map (AppName, Exe) → index key for dedup.</summary>
-    public static Dictionary<(string Name, string Exe), string> ExistingKeys(Dictionary<string, object> data)
-    {
-        var result = new Dictionary<(string, string), string>();
-        foreach (var (k, v) in Shortcuts(data))
-        {
-            if (v is Dictionary<string, object> entry)
-            {
-                var name = entry.TryGetValue("AppName", out var n) ? n?.ToString() ?? "" : "";
-                var exe = entry.TryGetValue("Exe", out var e) ? e?.ToString() ?? "" : "";
-                result[(name, exe)] = k;
-            }
-        }
-        return result;
-    }
-
     public static int NextIndex(Dictionary<string, object> data)
     {
         var best = -1;
@@ -123,25 +128,28 @@ public static partial class ShortcutStore
         return best + 1;
     }
 
-    /// <summary>Append/update shortcuts in memory. Returns the merged stats.</summary>
+    /// <summary>
+    /// Append or update shortcuts in memory. An update only touches the launch fields, so the
+    /// app id, play time, collections, icon and other settings of the shortcut stay as they are.
+    /// </summary>
     public static MergeStats MergeGames(Dictionary<string, object> data, IReadOnlyList<GameInfo> games, bool overwrite)
     {
-        var added = 0;
         var updated = 0;
         var skipped = 0;
-        var lookup = ExistingKeys(data);
+        var changed = false;
+        var added = 0;
         var shortcuts = Shortcuts(data);
+        var index = new ShortcutIndex(data);
         var idx = NextIndex(data);
 
         foreach (var g in games)
         {
             g.Normalized();
-            var key = (g.Name, $"\"{g.Exe}\"");
-            if (lookup.TryGetValue(key, out var existingKey))
+            if (index.Find(g) is { } existing)
             {
                 if (overwrite)
                 {
-                    shortcuts[existingKey] = ToEntry(g);
+                    changed |= UpdateLaunch(existing, g, replaceOptions: true);
                     updated++;
                 }
                 else
@@ -151,12 +159,73 @@ public static partial class ShortcutStore
                 continue;
             }
 
-            shortcuts[idx.ToString()] = ToEntry(g);
+            if (Entries(data).FirstOrDefault(e => IsMovedGame(e, g)) is { } moved)
+            {
+                changed |= UpdateLaunch(moved, g, replaceOptions: false);
+                index.Add(moved);
+                updated++;
+                continue;
+            }
+
+            var entry = ToEntry(g);
+            shortcuts[idx.ToString()] = entry;
+            index.Add(entry);
             idx++;
             added++;
         }
 
-        return new MergeStats(added, updated, skipped);
+        return new MergeStats(added, updated, skipped, changed || added > 0);
+    }
+
+    /// <summary>True when the shortcut is this game at an install path that no longer exists.</summary>
+    private static bool IsMovedGame(Dictionary<string, object> entry, GameInfo game)
+    {
+        if (Text(entry, "AppName").Trim() != game.Name)
+            return false;
+        var old = Unquoted(Text(entry, "Exe"));
+        return Path.IsPathFullyQualified(old)
+               && Path.GetFileName(old).Equals(Path.GetFileName(game.Exe), StringComparison.OrdinalIgnoreCase)
+               && !File.Exists(old);
+    }
+
+    private static bool UpdateLaunch(Dictionary<string, object> entry, GameInfo game, bool replaceOptions)
+    {
+        var changed = Set(entry, "Exe", Quoted(Unquoted(game.Exe)));
+        changed |= Set(entry, "StartDir", Quoted(Unquoted(game.StartDir)));
+        if (game.LaunchOptions.Length > 0 && !HasOptions(entry, game.LaunchOptions)
+            && (replaceOptions || Text(entry, "LaunchOptions").Length == 0))
+            changed |= Set(entry, "LaunchOptions", game.LaunchOptions);
+        return changed;
+    }
+
+    private static bool Set(Dictionary<string, object> entry, string field, string value)
+    {
+        if (Text(entry, field) == value)
+            return false;
+        if (!entry.TryGetValue("appid", out var id) || id is not int and not uint || id is 0)
+            entry["appid"] = unchecked((int)AppIdOf(entry));
+        entry[field] = value;
+        return true;
+    }
+
+    /// <summary>
+    /// Set the icon of each game's shortcut, unless the user picked one.
+    /// </summary>
+    public static bool SetIcons(Dictionary<string, object> data, IEnumerable<(GameInfo Game, string Icon)> icons, string gridDir)
+    {
+        var changed = false;
+        var index = new ShortcutIndex(data);
+        foreach (var (game, icon) in icons)
+        {
+            if (index.Find(game) is not { } entry)
+                continue;
+            var current = Unquoted(Text(entry, "icon")).Replace('/', '\\');
+            var isOurs = Path.GetDirectoryName(current)?.Equals(gridDir, StringComparison.OrdinalIgnoreCase) == true
+                         && ArtKinds.Parse(Path.GetFileName(current))?.Kind == ArtKinds.Icon;
+            if (isOurs || !File.Exists(current))
+                changed |= Set(entry, "icon", icon);
+        }
+        return changed;
     }
 
     /// <summary>Atomic write with timestamped backup. Returns the backup path (or null if new).</summary>
@@ -176,23 +245,22 @@ public static partial class ShortcutStore
         if (!File.Exists(path))
             return null;
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var dir = Path.GetDirectoryName(path)!;
-        var name = Path.GetFileNameWithoutExtension(path);
-        var dest = Path.Combine(dir, $"{name}.vdf.bak-{stamp}");
-        File.Copy(path, dest, overwrite: true);
+        var dest = $"{path}.bak-{stamp}";
+        for (var n = 2; File.Exists(dest); n++)
+            dest = $"{path}.bak-{stamp}-{n}";
+        File.Copy(path, dest);
         return dest;
     }
 
     public static uint GridAppIdFor(GameInfo game)
     {
-        var exe = game.Exe.Trim().Trim('"');
-        return AppIdMath.Unsigned(exe, game.Name);
+        return AppIdMath.Unsigned(Unquoted(game.Exe), game.Name);
     }
 
     /// <summary>True for UWP/OS junk the old Xbox scanner imported (GUID names, system families).</summary>
     public static bool IsSystemEntry(Dictionary<string, object> entry)
     {
-        var name = entry.TryGetValue("AppName", out var n) ? n?.ToString()?.Trim() ?? "" : "";
+        var name = Text(entry, "AppName").Trim();
         if (name.Length == 0 || GuidRegex().IsMatch(name))
             return true;
         return XboxRules.SystemPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal));
@@ -211,41 +279,18 @@ public static partial class ShortcutStore
         return doomed.Count;
     }
 
-    /// <summary>Remove shortcuts matching the given games (by AppName + Exe). Returns removed count.</summary>
     public static int RemoveGames(Dictionary<string, object> data, IReadOnlyList<GameInfo> games)
     {
         var shortcuts = Shortcuts(data);
-        var targets = new HashSet<(string Name, string Exe)>();
-        foreach (var g in games)
-        {
-            g.Normalized();
-            targets.Add((g.Name, $"\"{g.Exe}\""));
-        }
+        var index = new ShortcutIndex(data);
+        var targets = games.Select(g => index.Find(g.Normalized())).OfType<Dictionary<string, object>>().ToHashSet();
+        var keys = games.Select(ShortcutKey.For).ToHashSet();
         var doomed = shortcuts
-            .Where(kv => kv.Value is Dictionary<string, object> e
-                && targets.Contains((
-                    e.TryGetValue("AppName", out var n) ? n?.ToString() ?? "" : "",
-                    e.TryGetValue("Exe", out var ex) ? ex?.ToString() ?? "" : "")))
+            .Where(kv => kv.Value is Dictionary<string, object> e && (targets.Contains(e) || keys.Contains(KeyOf(e))))
             .Select(kv => kv.Key)
             .ToList();
         foreach (var k in doomed)
             shortcuts.Remove(k);
         return doomed.Count;
-    }
-
-    /// <summary>(AppName, Exe) pairs present in one shortcuts.vdf dict.</summary>
-    public static HashSet<(string Name, string Exe)> InSteamSet(Dictionary<string, object> data)
-    {
-        var result = new HashSet<(string, string)>();
-        foreach (var v in Shortcuts(data).Values)
-        {
-            if (v is Dictionary<string, object> entry)
-            {
-                var name = entry.TryGetValue("AppName", out var n) ? n?.ToString() ?? "" : "";
-                var exe = entry.TryGetValue("Exe", out var e) ? e?.ToString() ?? "" : "";
-                result.Add((name, exe));
-            }
-        }
-        return result;
     }
 }

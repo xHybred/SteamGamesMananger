@@ -1,148 +1,136 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using Sgm.Core.Logging;
 using Sgm.Core.Models;
 using Sgm.Core.Steam;
+using Sgm.Core.Utilities;
 using Sgm.Core.Vdf;
 
 namespace Sgm.Core.Artwork;
 
-/// <summary>Aggregate result of fetching artwork for one account.</summary>
-public sealed record ArtworkResult(int Ok, int Fail, Dictionary<uint, Dictionary<string, string>> Cache);
+public sealed record ArtworkResult(int Ok, int Fail);
 
 /// <summary>
-/// Per-account artwork orchestration: SteamGridDB (keyed) first, keyless providers
-/// filling any missing kinds, then the shortcut icon is back-patched.
+/// Fills in missing artwork: SteamGridDB (keyed) first, then the stores. Each image is
+/// downloaded once and copied to every account, then the shortcut icons are set.
 /// </summary>
 public static class ArtworkService
 {
-    private static readonly string[] AllKinds = { "grids", "heroes", "logos", "icons" };
+    private const int ParallelGames = 4;
 
-    public static ArtworkResult ForAccount(
+    /// <param name="overrides">SteamGridDB ids picked by the user, keyed by game name. These replace existing artwork.</param>
+    public static ArtworkResult Fill(
         SteamGridDbClient? client,
         IReadOnlyList<GameInfo> games,
-        string userDir,
-        Dictionary<uint, Dictionary<string, string>>? predownloaded = null,
-        Dictionary<string, int>? overrides = null)
+        IReadOnlyList<string> userDirs,
+        IReadOnlyDictionary<string, int>? overrides = null,
+        bool refresh = false,
+        bool force = false)
     {
-        var grid = SteamPaths.GridDir(userDir);
-        var cache = predownloaded != null
-            ? new Dictionary<uint, Dictionary<string, string>>(predownloaded)
-            : new Dictionary<uint, Dictionary<string, string>>();
-        overrides ??= new Dictionary<string, int>();
-        var ok = 0;
-        var fail = 0;
+        var accounts = userDirs.Select(SteamAccount.Load).ToList();
+        foreach (var account in accounts)
+            Directory.CreateDirectory(SteamPaths.GridDir(account.UserDir));
 
-        foreach (var g in games)
+        var icons = accounts.ToDictionary(a => a, _ => new ConcurrentBag<(GameInfo, string)>());
+        var ok = 0;
+        Parallel.ForEach(games, new ParallelOptions { MaxDegreeOfParallelism = ParallelGames }, game =>
         {
-            var appid = ShortcutStore.GridAppIdFor(g);
+            int? picked = overrides != null && overrides.TryGetValue(game.Name, out var id) ? id : null;
             try
             {
-                Dictionary<string, string> saved;
-                if (cache.TryGetValue(appid, out var cached) && !overrides.ContainsKey(g.Name) && cached.Count >= 4)
-                {
-                    saved = new Dictionary<string, string>();
-                    foreach (var (kind, src) in cached)
-                    {
-                        var dest = Path.Combine(grid, Path.GetFileName(src));
-                        if (!string.Equals(dest, src, StringComparison.OrdinalIgnoreCase))
-                        {
-                            try { File.Copy(src, dest, overwrite: true); }
-                            catch (IOException) { }
-                        }
-                        saved[kind] = dest;
-                    }
-                }
-                else
-                {
-                    saved = new Dictionary<string, string>();
-                    if (client != null)
-                    {
-                        saved = SteamGridDbArtwork.Fetch(client, g.Name, appid, grid,
-                            overrides.TryGetValue(g.Name, out var oid) ? oid : null);
-                        cache[appid] = new Dictionary<string, string>(saved);
-                    }
-
-                    var missing = new HashSet<string>(AllKinds.Except(saved.Keys));
-                    if (missing.Count > 0)
-                    {
-                        var auto = AutoArtwork.Fetch(g.Name, g.Source, appid, grid, missing, g.ArtUrls);
-                        foreach (var (k, v) in auto.Saved)
-                        {
-                            saved[k] = v;
-                            if (!cache.TryGetValue(appid, out var entry))
-                            {
-                                entry = new Dictionary<string, string>();
-                                cache[appid] = entry;
-                            }
-                            entry[k] = v;
-                        }
-                    }
-                }
-
-                if (saved.ContainsKey("icons"))
-                    BackpatchIcon(userDir, g.Name, saved["icons"]);
-
-                if (saved.Count > 0)
-                    ok++;
-                else
-                    fail++;
+                var filled = FillGame(client, game, accounts, picked, refresh);
+                foreach (var (account, files) in filled)
+                    if (files.TryGetValue(ArtKinds.Icon, out var icon))
+                        icons[account].Add((game, icon));
+                if (filled.Any(f => f.Files.Count > 0))
+                    Interlocked.Increment(ref ok);
             }
-            catch (SteamGridDbException ex)
+            catch (Exception ex)
             {
-                AppLog.Warn($"{g.Name}: {ex.Message}");
-                fail++;
+                AppLog.Warn($"{game.Name}: {ex.Message}");
             }
-        }
+        });
 
-        return new ArtworkResult(ok, fail, cache);
+        // Downloads can take minutes, long enough for Steam to be started again.
+        if (!force && SteamProcessGuard.IsSteamRunning())
+            AppLog.Warn("Steam is running, so shortcut icons weren't set.");
+        else
+            foreach (var (account, found) in icons)
+                WriteIcons(account.UserDir, found);
+        return new ArtworkResult(ok, games.Count - ok);
     }
 
-    private static void BackpatchIcon(string userDir, string gameName, string iconPath)
+    private static List<(SteamAccount Account, Dictionary<string, string> Files)> FillGame(
+        SteamGridDbClient? client, GameInfo game, List<SteamAccount> accounts, int? picked, bool refresh)
     {
+        var result = new List<(SteamAccount Account, Dictionary<string, string> Files)>();
+        var existing = new Dictionary<string, string>();
+        foreach (var account in accounts)
+        {
+            var files = new Dictionary<string, string>();
+            foreach (var kind in ArtKinds.All)
+            {
+                if (account.Grid.File(account.AppId(game), kind) is not { } file)
+                    continue;
+                files[kind] = file;
+                existing.TryAdd(kind, file);
+            }
+            result.Add((account, files));
+        }
+
+        var missing = ArtKinds.All.Except(existing.Keys).ToHashSet();
+        var fetched = new Dictionary<string, byte[]>();
+        if (client != null && (picked != null || refresh || missing.Count > 0))
+            fetched = SteamGridDbArtwork.Fetch(client, game.Name, picked != null || refresh ? ArtKinds.All.ToHashSet() : missing, picked);
+        var remaining = (refresh ? ArtKinds.All.ToHashSet() : missing).Except(fetched.Keys).ToHashSet();
+        if (remaining.Count > 0)
+            foreach (var (kind, bytes) in AutoArtwork.Fetch(game, remaining))
+                fetched[kind] = bytes;
+
+        foreach (var (kind, source) in existing.Where(e => !fetched.ContainsKey(e.Key)))
+        {
+            foreach (var (account, files) in result.Where(r => !r.Files.ContainsKey(kind)))
+            {
+                var dest = Path.ChangeExtension(PathFor(account, game, kind), Path.GetExtension(source));
+                File.Copy(source, dest, overwrite: true);
+                files[kind] = dest;
+            }
+        }
+        foreach (var (kind, bytes) in fetched)
+            foreach (var (account, files) in result)
+                files[kind] = Save(PathFor(account, game, kind), bytes, files.GetValueOrDefault(kind));
+        return result;
+    }
+
+    private static string PathFor(SteamAccount account, GameInfo game, string kind)
+        => Path.Combine(SteamPaths.GridDir(account.UserDir), ArtKinds.FileName(kind, account.AppId(game)));
+
+    private static string Save(string dest, byte[] bytes, string? previous)
+    {
+        var tmp = dest + ".tmp";
+        File.WriteAllBytes(tmp, bytes);
+        File.Move(tmp, dest, overwrite: true);
+        // Steam would keep showing a .png left beside the new .jpg.
+        if (previous != null && !previous.Equals(dest, StringComparison.OrdinalIgnoreCase))
+            File.Delete(previous);
+        return dest;
+    }
+
+    private static void WriteIcons(string userDir, IReadOnlyCollection<(GameInfo, string)> icons)
+    {
+        if (icons.Count == 0)
+            return;
+        var path = SteamPaths.ShortcutsPath(userDir);
         try
         {
-            var path = SteamPaths.ShortcutsPath(userDir);
             var data = ShortcutStore.Load(path);
-            if (data.TryGetValue("shortcuts", out var s) && s is Dictionary<string, object> shortcuts)
-            {
-                foreach (var v in shortcuts.Values)
-                {
-                    if (v is Dictionary<string, object> entry
-                        && entry.TryGetValue("AppName", out var n) && n?.ToString() == gameName)
-                    {
-                        entry["icon"] = iconPath;
-                        break;
-                    }
-                }
-            }
-            ShortcutStore.Write(path, data);
+            if (ShortcutStore.SetIcons(data, icons, SteamPaths.GridDir(userDir)))
+                ShortcutStore.Write(path, data);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            AppLog.Warn($"Could not back-patch icon for '{gameName}': {ex.Message}");
+            AppLog.Warn($"[{Path.GetFileName(userDir)}] couldn't set shortcut icons: {ex.Message}");
         }
-    }
-
-    /// <summary>Which artwork kinds already exist on disk for a game in any of the accounts.</summary>
-    public static List<string> ExistingKinds(GameInfo game, IReadOnlyList<string> userDirs)
-    {
-        var kinds = new List<string>();
-        var appid = ShortcutStore.GridAppIdFor(game);
-        foreach (var userDir in userDirs)
-        {
-            var grid = SteamPaths.GridDir(userDir);
-            if (File.Exists(Path.Combine(grid, $"{appid}p.jpg")))
-                kinds.Add("grids");
-            if (File.Exists(Path.Combine(grid, $"{appid}_hero.jpg")))
-                kinds.Add("heroes");
-            if (File.Exists(Path.Combine(grid, $"{appid}_logo.png")))
-                kinds.Add("logos");
-            if (File.Exists(Path.Combine(grid, $"{appid}.ico")))
-                kinds.Add("icons");
-            if (kinds.Count > 0)
-                break;
-        }
-        return kinds;
     }
 }

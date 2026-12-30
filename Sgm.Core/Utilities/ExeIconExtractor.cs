@@ -1,32 +1,44 @@
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace Sgm.Core.Utilities;
 
-/// <summary>Extract an executable's shell icon to a PNG (Windows).</summary>
-public static class ExeIconExtractor
+public static partial class ExeIconExtractor
 {
-    /// <summary>Write the executable's icon to <paramref name="dest"/> as PNG. False when unavailable.</summary>
-    public static bool ExtractPng(string exe, string dest)
+    private const int Size = 256;
+
+    [LibraryImport("user32.dll", EntryPoint = "PrivateExtractIconsW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint PrivateExtractIcons(string file, int index, int cx, int cy,
+        out nint icon, out uint id, uint count, uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DestroyIcon(nint icon);
+
+    /// <summary>The executable's first icon, or null when it has none.</summary>
+    public static Bitmap? Extract(string exe)
     {
-        if (!File.Exists(exe))
-            return false;
+        if (exe.Length == 0 || !File.Exists(exe))
+            return null;
+
+        nint handle = 0;
         try
         {
-            using var icon = Icon.ExtractAssociatedIcon(exe);
-            if (icon == null)
-                return false;
-            using var bitmap = icon.ToBitmap();
-            var dir = Path.GetDirectoryName(dest);
-            if (dir != null)
-                Directory.CreateDirectory(dir);
-            bitmap.Save(dest, ImageFormat.Png);
-            return true;
+            var count = PrivateExtractIcons(exe, 0, Size, Size, out handle, out _, 1, 0);
+            if (count is 0 or uint.MaxValue || handle == 0)
+                return null;
+            using var icon = Icon.FromHandle(handle);
+            return icon.ToBitmap();
         }
-        catch
+        catch (Exception ex) when (ex is ExternalException or ArgumentException)
         {
-            return false;
+            return null;
+        }
+        finally
+        {
+            if (handle != 0)
+                DestroyIcon(handle);
         }
     }
 }

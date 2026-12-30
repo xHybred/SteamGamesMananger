@@ -30,23 +30,6 @@ public class XboxClassifierTests
         => Assert.False(XboxRules.ShouldSkip(family, name));
 
     [Fact]
-    public void UtilityByExtensionIsSkippedButGamesAreKept()
-    {
-        Assert.True(XboxRules.IsUtility("SomeApp", "windows.appExecutionAlias,windows.service", hasManifest: true));
-        Assert.True(XboxRules.IsUtility("SomeDialog", "", hasManifest: false));
-        Assert.False(XboxRules.IsUtility("Palworld", "windows.game", hasManifest: true));
-    }
-
-    [Fact]
-    public void ExtensionKindsNormalizeWindowsPrefix()
-    {
-        var kinds = XboxRules.ExtensionKinds("windows.appExecutionAlias,Windows.service, game");
-        Assert.Contains("appexecutionalias", kinds);
-        Assert.Contains("service", kinds);
-        Assert.Contains("game", kinds);
-    }
-
-    [Fact]
     public void ManifestArtUsesLargestScale()
     {
         var dir = TempDir();
@@ -58,10 +41,11 @@ public class XboxClassifierTests
                 "<?xml version=\"1.0\"?><Package><Applications><Application Id=\"App\">" +
                 "<VisualElements Square150x150Logo=\"Logo.png\" /></Application></Applications></Package>");
 
-            var art = XboxScanner.ManifestArt(dir);
+            var manifest = XboxScanner.ReadManifest(dir);
+            var art = manifest.Art;
             Assert.True(art.ContainsKey("squares"));
             Assert.EndsWith("Logo.scale-200.png", art["squares"]);
-            Assert.Equal("App", XboxScanner.ManifestAppId(dir));
+            Assert.Equal(new[] { "App" }, manifest.AppIds);
         }
         finally
         {
@@ -70,22 +54,25 @@ public class XboxClassifierTests
     }
 
     [Fact]
-    public void CandidatePackagesExcludeFrameworksAndResources()
+    public void ManifestLeavesOutHiddenApps()
     {
-        Assert.True(XboxRules.IsCandidatePackage("PocketpairInc.Palworld", "PocketpairInc.Palworld_abc", false, false));
-        Assert.False(XboxRules.IsCandidatePackage("Microsoft.VCLibs.140.00", "Microsoft.VCLibs.140.00_abc", true, false));
-        Assert.False(XboxRules.IsCandidatePackage("Microsoft.WindowsCalculator", "Microsoft.WindowsCalculator_abc", false, true));
-        Assert.False(XboxRules.IsCandidatePackage("", "family", false, false));
-    }
+        var dir = TempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "AppxManifest.xml"),
+                "<?xml version=\"1.0\"?><Package><Applications>" +
+                "<Application Id=\"Helper\"><VisualElements DisplayName=\"Helper\" AppListEntry=\"none\" /></Application>" +
+                "<Application Id=\"Game\"><VisualElements DisplayName=\"Palworld\" /></Application>" +
+                "</Applications></Package>");
 
-    [Fact]
-    public void OnlyGamingRootIdentitiesCountAsGames()
-    {
-        var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PocketpairInc.Palworld" };
-        Assert.True(XboxRules.IsRegisteredGame("PocketpairInc.Palworld", identities));
-        Assert.True(XboxRules.IsRegisteredGame("pocketpairinc.palworld", identities));
-        Assert.False(XboxRules.IsRegisteredGame("Microsoft.WindowsCalculator", identities));
-        Assert.False(XboxRules.IsRegisteredGame("", identities));
+            var manifest = XboxScanner.ReadManifest(dir);
+            Assert.Equal(new[] { "Game" }, manifest.AppIds);
+            Assert.Equal("Palworld", manifest.DisplayName);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Fact]

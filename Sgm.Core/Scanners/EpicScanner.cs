@@ -1,6 +1,7 @@
+using System.Buffers;
+using System.Buffers.Text;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using Sgm.Core.Models;
 using Sgm.Core.Steam;
@@ -32,7 +33,11 @@ public sealed class EpicScanner : IScanner
         if (!string.IsNullOrWhiteSpace(explicitPath))
             return SteamPaths.ExpandPath(explicitPath);
         var baseDir = Environment.GetEnvironmentVariable("PROGRAMDATA") ?? @"C:\ProgramData";
-        return Path.Combine(baseDir, "Epic", "EpicGamesLauncher", "Data", "Manifests");
+        var standard = Path.Combine(baseDir, "Epic", "EpicGamesLauncher", "Data", "Manifests");
+        if (Directory.Exists(standard) || !OperatingSystem.IsWindows())
+            return standard;
+        var custom = RegistryReader.Value(@"SOFTWARE\Epic Games\EpicGamesLauncher", "AppDataPath");
+        return custom.Length > 0 ? Path.Combine(custom, "Manifests") : standard;
     }
 
     public static string LauncherExe(string? explicitPath = null)
@@ -50,7 +55,10 @@ public sealed class EpicScanner : IScanner
             if (File.Exists(cand))
                 return cand;
         }
-        return Path.Combine(pf86, "Epic Games", "Launcher", "Portal", "Binaries", "Win64", "EpicGamesLauncher.exe");
+        var registered = OperatingSystem.IsWindows() ? RegistryReader.ProtocolHandler("com.epicgames.launcher") : "";
+        return registered.Length > 0
+            ? registered
+            : Path.Combine(pf86, "Epic Games", "Launcher", "Portal", "Binaries", "Win64", "EpicGamesLauncher.exe");
     }
 
     public static string CatalogPath(string? explicitPath = null)
@@ -61,30 +69,33 @@ public sealed class EpicScanner : IScanner
         return Path.Combine(baseDir, "Epic", "EpicGamesLauncher", "Data", "Catalog", "catcache.bin");
     }
 
-    /// <summary>Map CatalogItemId → { grids, heroes } from the launcher's base64 JSON cache.</summary>
-    public static Dictionary<string, Dictionary<string, string>> LoadCatalogArt(string path)
+    private static readonly (string Kind, string[] Types)[] CatalogArt =
+    {
+        ("grids", new[] { "DieselGameBoxTall", "OfferImageTall", "DieselGameBox" }),
+        ("headers", new[] { "DieselGameBox", "OfferImageWide", "DieselGameBoxWide" }),
+        ("heroes", new[] { "DieselGameBoxWide", "DieselGameBox", "OfferImageWide" }),
+        ("logos", new[] { "DieselGameBoxLogo" }),
+    };
+
+    /// <summary>
+    /// Map CatalogItemId to artwork by kind from the launcher's base64 JSON cache,
+    /// limited to <paramref name="wanted"/> ids when given.
+    /// </summary>
+    public static Dictionary<string, Dictionary<string, string>> LoadCatalogArt(string path, IReadOnlySet<string>? wanted = null)
     {
         var result = new Dictionary<string, Dictionary<string, string>>();
         if (!File.Exists(path))
             return result;
 
-        string text;
-        try
-        {
-            text = Encoding.UTF8.GetString(File.ReadAllBytes(path));
-        }
-        catch (IOException)
-        {
-            return result;
-        }
-
         JsonDocument doc;
         try
         {
-            var json = Encoding.UTF8.GetString(Convert.FromBase64String(text));
-            doc = JsonDocument.Parse(json);
+            var data = File.ReadAllBytes(path);
+            if (Base64.DecodeFromUtf8InPlace(data, out var written) != OperationStatus.Done)
+                return result;
+            doc = JsonDocument.Parse(data.AsMemory(0, written));
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return result;
         }
@@ -98,32 +109,32 @@ public sealed class EpicScanner : IScanner
             {
                 if (item.ValueKind != JsonValueKind.Object)
                     continue;
-                if (!item.TryGetProperty("id", out var idEl) || string.IsNullOrEmpty(idEl.GetString()))
+                var id = GetString(item, "id");
+                if (id.Length == 0 || (wanted != null && !wanted.Contains(id)))
+                    continue;
+                if (!item.TryGetProperty("keyImages", out var keyImages) || keyImages.ValueKind != JsonValueKind.Array)
                     continue;
 
                 var images = new Dictionary<string, string>();
-                if (item.TryGetProperty("keyImages", out var keyImages) && keyImages.ValueKind == JsonValueKind.Array)
+                foreach (var ki in keyImages.EnumerateArray())
                 {
-                    foreach (var ki in keyImages.EnumerateArray())
-                    {
-                        if (ki.ValueKind != JsonValueKind.Object)
-                            continue;
-                        var type = ki.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
-                        var url = ki.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
-                        if (type.Length > 0)
-                            images[type] = url;
-                    }
+                    if (ki.ValueKind != JsonValueKind.Object)
+                        continue;
+                    var type = GetString(ki, "type");
+                    var url = GetString(ki, "url");
+                    if (type.Length > 0 && url.Length > 0)
+                        images[type] = url;
                 }
 
                 var art = new Dictionary<string, string>();
-                if (images.TryGetValue("DieselGameBoxTall", out var tall))
-                    art["grids"] = tall;
-                else if (images.TryGetValue("DieselGameBox", out var box))
-                    art["grids"] = box;
-                if (images.TryGetValue("DieselGameBox", out var box2))
-                    art["heroes"] = box2;
+                foreach (var (kind, types) in CatalogArt)
+                {
+                    var type = types.FirstOrDefault(images.ContainsKey);
+                    if (type != null)
+                        art[kind] = images[type];
+                }
                 if (art.Count > 0)
-                    result[idEl.GetString()!] = art;
+                    result[id] = art;
             }
         }
 
@@ -138,10 +149,17 @@ public sealed class EpicScanner : IScanner
 
         if (data.TryGetProperty("AppCategories", out var cats) && cats.ValueKind == JsonValueKind.Array && cats.GetArrayLength() > 0)
         {
-            var hasGames = cats.EnumerateArray().Any(c => c.GetString() == "games");
-            if (!hasGames)
+            if (!HasCategory(data, "games"))
                 return false;
         }
+
+        // Add-ons install their own manifest; only the ones Epic can start on their own are games.
+        var mainApp = GetString(data, "MainGameAppName");
+        if (mainApp.Length > 0 && mainApp != app && !HasCategory(data, "addons/launchable"))
+            return false;
+
+        if (data.TryGetProperty("bIsIncompleteInstall", out var partial) && partial.ValueKind == JsonValueKind.True)
+            return false;
 
         var ns = GetString(data, "CatalogNamespace").ToLowerInvariant();
         if (SkipNamespaces.Contains(ns))
@@ -156,9 +174,18 @@ public sealed class EpicScanner : IScanner
         return true;
     }
 
+    private static bool HasCategory(JsonElement data, string category)
+        => data.TryGetProperty("AppCategories", out var cats) && cats.ValueKind == JsonValueKind.Array
+           && cats.EnumerateArray().Any(c => c.ValueKind == JsonValueKind.String && c.GetString() == category);
+
     public static GameInfo? ParseManifest(string path, string launcher,
         Dictionary<string, Dictionary<string, string>>? catalog = null)
+        => ParseManifest(path, launcher, catalog, out _);
+
+    private static GameInfo? ParseManifest(string path, string launcher,
+        Dictionary<string, Dictionary<string, string>>? catalog, out string catalogItemId)
     {
+        catalogItemId = "";
         JsonDocument doc;
         try
         {
@@ -181,11 +208,7 @@ public sealed class EpicScanner : IScanner
             if (name.Length == 0 || app.Length == 0)
                 return null;
 
-            var art = new Dictionary<string, string>();
-            var catalogId = GetString(data, "CatalogItemId");
-            if (catalog != null && catalog.TryGetValue(catalogId, out var found))
-                art = new Dictionary<string, string>(found);
-
+            var launchExe = GetString(data, "LaunchExecutable").Trim();
             var game = new GameInfo
             {
                 Name = name,
@@ -194,10 +217,14 @@ public sealed class EpicScanner : IScanner
                 LaunchOptions = $"com.epicgames.launcher://apps/{app}?action=launch&silent=true",
                 Source = GameSource.Epic,
                 SourceId = app,
+                IconExe = launchExe.Length > 0 ? Path.GetFullPath(Path.Combine(install, launchExe)) : "",
                 Tags = { "Epic" },
             };
-            foreach (var (k, v) in art)
-                game.ArtUrls[k] = v;
+            var catalogId = GetString(data, "CatalogItemId");
+            if (catalog != null && catalog.TryGetValue(catalogId, out var art))
+                foreach (var (k, v) in art)
+                    game.ArtUrls[k] = v;
+            catalogItemId = catalogId;
             return game;
         }
     }
@@ -212,17 +239,23 @@ public sealed class EpicScanner : IScanner
             return Array.Empty<GameInfo>();
 
         var launcher = LauncherExe(_launcher);
-        var catalog = LoadCatalogArt(CatalogPath());
-        var result = new List<GameInfo>();
-
+        var found = new List<(GameInfo Game, string CatalogId)>();
         foreach (var file in Directory.EnumerateFiles(mdir, "*.item").OrderBy(f => f, StringComparer.Ordinal))
         {
-            var g = ParseManifest(file, launcher, catalog);
-            if (g == null)
-                continue;
-            result.Add(g);
+            var game = ParseManifest(file, launcher, null, out var catalogId);
+            if (game != null && Directory.Exists(game.StartDir))
+                found.Add((game, catalogId));
         }
+        if (found.Count == 0)
+            return Array.Empty<GameInfo>();
 
-        return result;
+        var catalog = LoadCatalogArt(CatalogPath(), found.Select(f => f.CatalogId).ToHashSet());
+        foreach (var (game, catalogId) in found)
+        {
+            if (catalog.TryGetValue(catalogId, out var art))
+                foreach (var (k, v) in art)
+                    game.ArtUrls[k] = v;
+        }
+        return found.Select(f => f.Game).ToList();
     }
 }

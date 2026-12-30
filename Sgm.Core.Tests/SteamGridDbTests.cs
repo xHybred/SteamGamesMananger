@@ -86,11 +86,11 @@ public class SteamGridDbTests
         string? seen = null;
         var client = Client(url =>
         {
-            seen = url;
+            seen ??= url;
             return (HttpStatusCode.OK, "{\"success\":true,\"data\":[]}");
         });
         client.Assets(42, "grids");
-        Assert.Contains("/games/id/42/grids", seen);
+        Assert.Contains("/grids/game/42", seen);
         Assert.Contains("dimensions=600x900", seen);
     }
 }

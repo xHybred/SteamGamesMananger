@@ -1,21 +1,28 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Xml.Linq;
 using Sgm.Core.Models;
 
 namespace Sgm.Core.Scanners;
 
 /// <summary>
-/// Xbox / Game Pass (GDK) titles installed into a drive's ".GamingRoot" folder,
+/// Xbox / Game Pass (GDK) titles installed into a drive's ".GamingRoot" folders,
 /// each described by <c>Content\MicrosoftGame.config</c>.
 /// </summary>
 public static class GamingRoot
 {
+    public const string ConfigFile = "MicrosoftGame.config";
+
     public static bool TestOverrideEnabled
         => Environment.GetEnvironmentVariable("SGM_TEST_GAMING_ROOT") != null;
 
     /// <summary>For test injection; production walks every drive for a .GamingRoot marker.</summary>
     public static Func<IReadOnlyList<string>> TargetProvider { get; set; } = DefaultTargets;
+
+    /// <summary>One game's MicrosoftGame.config. <see cref="Exe"/> is empty when the file is missing.</summary>
+    public sealed record GameConfig(string Identity, string StoreId, string DisplayName, string Exe,
+        Dictionary<string, string> Art);
 
     private static List<string> DefaultTargets()
     {
@@ -23,113 +30,85 @@ public static class GamingRoot
         if (!OperatingSystem.IsWindows())
             return targets;
 
-        for (var letter = 'A'; letter <= 'Z'; letter++)
+        foreach (var drive in DriveInfo.GetDrives())
         {
-            var drive = $"{letter}:\\";
-            var marker = Path.Combine(drive, ".GamingRoot");
-            byte[] data;
+            if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable))
+                continue;
             try
             {
-                if (!File.Exists(marker))
-                    continue;
-                data = File.ReadAllBytes(marker);
+                var marker = Path.Combine(drive.Name, ".GamingRoot");
+                if (File.Exists(marker))
+                    targets.AddRange(ParseMarker(File.ReadAllBytes(marker))
+                        .Select(relative => Path.Combine(drive.Name, relative))
+                        .Where(Directory.Exists));
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                continue;
             }
-
-            if (data.Length <= 5 || data[0] != (byte)'R' || data[1] != (byte)'G' || data[2] != (byte)'B' || data[3] != (byte)'X')
-                continue;
-
-            var rel = new string(data.Skip(5).Where(b => b != 0).Select(b => (char)b).ToArray()).Trim();
-            if (rel.Length == 0)
-                continue;
-
-            var target = drive + rel;
-            if (Directory.Exists(target))
-                targets.Add(target);
         }
 
         return targets;
     }
 
-    private static string LocalName(XElement el) => el.Name.LocalName;
-
-    /// <summary>Return (display_name, executable_path) or null if not a usable game.</summary>
-    public static (string Name, string Exe)? ParseGameConfig(string configPath)
+    /// <summary>Folder names in a .GamingRoot file: "RGBX", a folder count, then null-terminated UTF-16 paths.</summary>
+    public static List<string> ParseMarker(byte[] data)
     {
-        XDocument doc;
-        try
-        {
-            doc = XDocument.Load(configPath);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-
-        var root = doc.Root;
-        if (root == null || LocalName(root) != "Game")
-            return null;
-
-        var display = root.Descendants()
-            .FirstOrDefault(el => LocalName(el) == "ShellVisuals")
-            ?.Attribute("DefaultDisplayName")?.Value.Trim() ?? "";
-
-        var exeName = root.Descendants()
-            .FirstOrDefault(el => LocalName(el) == "Executable")
-            ?.Attribute("Name")?.Value.Trim() ?? "";
-
-        if (exeName.Length == 0)
-            return null;
-
-        var exe = Path.Combine(Path.GetDirectoryName(configPath)!, exeName);
-        if (!File.Exists(exe))
-            return null;
-
-        return (display.Length > 0 ? display : Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(configPath)!)!)!,
-                exe);
+        if (data.Length < 10 || !data.AsSpan(0, 4).SequenceEqual("RGBX"u8))
+            return new List<string>();
+        return Encoding.Unicode.GetString(data, 8, (data.Length - 8) & ~1)
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.TrimStart('\\', '/'))
+            .Where(p => p.Length > 0)
+            .ToList();
     }
 
-    public static string IdentityName(string configPath)
+    public static GameConfig? ReadConfig(string configPath)
     {
+        XElement? root;
         try
         {
-            var doc = XDocument.Load(configPath);
-            return doc.Root?.Descendants()
-                .FirstOrDefault(el => LocalName(el) == "Identity")
-                ?.Attribute("Name")?.Value.Trim() ?? "";
+            root = XDocument.Load(configPath).Root;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
-            return "";
+            return null;
         }
-    }
+        if (root == null || root.Name.LocalName != "Game")
+            return null;
 
-    /// <summary>Art files named in MicrosoftGame.config, resolved against the game folder.</summary>
-    public static Dictionary<string, string> ConfigArt(string configPath)
-    {
-        XDocument doc;
-        try
-        {
-            doc = XDocument.Load(configPath);
-        }
-        catch
-        {
-            return new Dictionary<string, string>();
-        }
-
-        var shell = doc.Root?.Descendants().FirstOrDefault(el => LocalName(el) == "ShellVisuals");
-        if (shell == null)
-            return new Dictionary<string, string>();
+        XElement? First(string name) => root.Descendants().FirstOrDefault(el => el.Name.LocalName == name);
 
         var baseDir = Path.GetDirectoryName(configPath)!;
+        var shell = First("ShellVisuals");
+        var exeName = root.Descendants()
+            .Where(el => el.Name.LocalName == "Executable")
+            .Where(el => el.Attribute("TargetDeviceFamily")?.Value is not { } family || family.Contains("PC", StringComparison.OrdinalIgnoreCase))
+            .Where(el => el.Attribute("IsDevOnly")?.Value.Equals("true", StringComparison.OrdinalIgnoreCase) != true)
+            .Select(el => el.Attribute("Name")?.Value.Trim() ?? "")
+            .FirstOrDefault(name => name.Length > 0) ?? "";
+        var exe = exeName.Length > 0 ? Path.GetFullPath(Path.Combine(baseDir, exeName)) : "";
 
+        return new GameConfig(
+            First("Identity")?.Attribute("Name")?.Value.Trim() ?? "",
+            First("StoreId")?.Value.Trim() ?? "",
+            CleanDisplayName(shell?.Attribute("DefaultDisplayName")?.Value),
+            exe.Length > 0 && File.Exists(exe) ? exe : "",
+            shell == null ? new Dictionary<string, string>() : ShellArt(baseDir, shell));
+    }
+
+    /// <summary>The name, or empty for "ms-resource:" references, which need the package's string table.</summary>
+    public static string CleanDisplayName(string? value)
+    {
+        var trimmed = value?.Trim() ?? "";
+        return trimmed.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase) ? "" : trimmed;
+    }
+
+    private static Dictionary<string, string> ShellArt(string baseDir, XElement shell)
+    {
         string Existing(string key)
         {
             var rel = shell.Attribute(key)?.Value.Trim() ?? "";
-            var full = rel.Length > 0 ? Path.Combine(baseDir, rel) : "";
+            var full = rel.Length > 0 ? Path.GetFullPath(Path.Combine(baseDir, rel)) : "";
             return full.Length > 0 && File.Exists(full) ? full : "";
         }
 
@@ -145,128 +124,62 @@ public static class GamingRoot
             art["grids"] = splash;
         if (splash.Length > 0)
             art["heroes"] = splash;
-
         return art;
     }
 
-    /// <summary>Local art keyed by package identity name, for titles the AppX scan lists.</summary>
-    public static Dictionary<string, Dictionary<string, string>> GamingRootArt()
+    private static string NameOrFolder(GameConfig config, string configPath)
+        => config.DisplayName.Length > 0
+            ? config.DisplayName
+            : Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(configPath)!)!);
+
+    private static IEnumerable<(string Path, GameConfig Config)> Configs()
     {
-        var result = new Dictionary<string, Dictionary<string, string>>();
         if (!OperatingSystem.IsWindows() && !TestOverrideEnabled)
-            return result;
+            yield break;
 
         foreach (var root in TargetProvider())
         {
-            IEnumerable<string> entries;
+            string[] folders;
             try
             {
-                entries = Directory.EnumerateDirectories(root);
+                folders = Directory.GetDirectories(root);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 continue;
             }
 
-            foreach (var gameDir in entries)
+            foreach (var folder in folders)
             {
-                var config = Path.Combine(gameDir, "Content", "MicrosoftGame.config");
-                if (!File.Exists(config))
-                    continue;
-                var identity = IdentityName(config).ToLowerInvariant();
-                var art = ConfigArt(config);
-                if (identity.Length > 0 && art.Count > 0)
-                    result[identity] = art;
+                var path = Path.Combine(folder, "Content", ConfigFile);
+                if (File.Exists(path) && ReadConfig(path) is { } config)
+                    yield return (path, config);
             }
         }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Identity names registered by GDK installs. This is the authoritative game list that
-    /// the AppX scan is intersected with, so Store apps and utilities never qualify.
-    /// </summary>
-    public static HashSet<string> InstalledIdentities()
-    {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!OperatingSystem.IsWindows() && !TestOverrideEnabled)
-            return result;
-
-        foreach (var root in TargetProvider())
-        {
-            IEnumerable<string> entries;
-            try
-            {
-                entries = Directory.EnumerateDirectories(root);
-            }
-            catch
-            {
-                continue;
-            }
-
-            foreach (var gameDir in entries)
-            {
-                var config = Path.Combine(gameDir, "Content", "MicrosoftGame.config");
-                if (!File.Exists(config))
-                    continue;
-                var identity = IdentityName(config);
-                if (identity.Length > 0)
-                    result.Add(identity);
-            }
-        }
-
-        return result;
     }
 
     /// <summary>Unpackaged GDK games; identities in <paramref name="skipNames"/> are left out.</summary>
     public static List<GameInfo> ScanGamingRoots(IReadOnlySet<string>? skipNames = null)
     {
+        var skip = new HashSet<string>(skipNames ?? new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
         var result = new List<GameInfo>();
-        if (!OperatingSystem.IsWindows() && !TestOverrideEnabled)
-            return result;
-
-        var skip = new HashSet<string>((skipNames ?? new HashSet<string>()).Select(n => n.ToLowerInvariant()));
-
-        foreach (var root in TargetProvider())
+        foreach (var (path, config) in Configs())
         {
-            IEnumerable<string> entries;
-            try
-            {
-                entries = Directory.EnumerateDirectories(root);
-            }
-            catch
-            {
+            if (config.Exe.Length == 0 || skip.Contains(config.Identity))
                 continue;
-            }
-
-            foreach (var gameDir in entries)
+            result.Add(new GameInfo
             {
-                var config = Path.Combine(gameDir, "Content", "MicrosoftGame.config");
-                if (!File.Exists(config))
-                    continue;
-                var parsed = ParseGameConfig(config);
-                if (parsed == null)
-                    continue;
-                if (skip.Contains(IdentityName(config).ToLowerInvariant()))
-                    continue;
-
-                var g = new GameInfo
-                {
-                    Name = parsed.Value.Name,
-                    Exe = parsed.Value.Exe,
-                    StartDir = Path.GetDirectoryName(config)!,
-                    LaunchOptions = "",
-                    Source = GameSource.Xbox,
-                    SourceId = Path.GetFileName(gameDir),
-                    Tags = { "Xbox", "Game Pass" },
-                };
-                foreach (var (k, v) in ConfigArt(config))
-                    g.ArtUrls[k] = v;
-                result.Add(g);
-            }
+                Name = NameOrFolder(config, path),
+                Exe = config.Exe,
+                StartDir = Path.GetDirectoryName(path)!,
+                Source = GameSource.Xbox,
+                SourceId = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path)!)!),
+                IconExe = config.Exe,
+                StoreId = config.StoreId,
+                Tags = { "Xbox", "Game Pass" },
+                ArtUrls = config.Art,
+            });
         }
-
         return result;
     }
 }

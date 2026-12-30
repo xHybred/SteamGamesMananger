@@ -20,11 +20,17 @@ public sealed class GameInfo
     /// <summary>AppName / gameId / PackageFullName.</summary>
     public string SourceId { get; set; } = "";
 
+    /// <summary>The game's own executable when <see cref="Exe"/> is a launcher; its icon is used for the shortcut.</summary>
+    public string IconExe { get; set; } = "";
+
+    /// <summary>Microsoft Store product id or package family name, for exact store artwork.</summary>
+    public string StoreId { get; set; } = "";
+
     public List<string> Tags { get; init; } = new();
 
     /// <summary>
-    /// Artwork already on disk from the store's own cache, keyed by kind
-    /// ("grids", "heroes", "logos", "icons", "squares"). Used before any online lookup.
+    /// Artwork files or URLs from the store's own cache, keyed by kind
+    /// ("grids", "headers", "heroes", "logos", "icons", "squares"). Used before any online lookup.
     /// </summary>
     public Dictionary<string, string> ArtUrls { get; init; } = new();
 

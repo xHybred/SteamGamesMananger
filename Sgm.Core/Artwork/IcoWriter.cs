@@ -4,22 +4,23 @@ using System.IO;
 
 namespace Sgm.Core.Artwork;
 
-/// <summary>
-/// Writes PNG-compressed ICO files (Vista+), one entry per requested size.
-/// </summary>
 public static class IcoWriter
 {
-    private static readonly int[] DefaultSizes = { 256 };
+    private const int Size = 256;
+    private const int HeaderSize = 6 + 16;
 
-    public static void Write(Bitmap source, string dest, int[]? sizes = null)
+    public static byte[] Encode(Bitmap source)
     {
-        sizes ??= DefaultSizes;
-        var images = new List<(int Size, byte[] Png)>();
-        foreach (var size in sizes)
-        {
-            images.Add((size, EncodePng(source, size)));
-        }
-        WriteContainer(images, dest);
+        var png = EncodePng(source, Size);
+        var ico = new byte[HeaderSize + png.Length];
+        ico[2] = 1;                                                       // type: icon
+        ico[4] = 1;                                                       // image count; width and height stay 0 for 256
+        ico[10] = 1;                                                      // planes
+        ico[12] = 32;                                                     // bits per pixel
+        BitConverter.TryWriteBytes(ico.AsSpan(14), png.Length);
+        BitConverter.TryWriteBytes(ico.AsSpan(18), HeaderSize);
+        png.CopyTo(ico, HeaderSize);
+        return ico;
     }
 
     private static byte[] EncodePng(Bitmap source, int size)
@@ -34,37 +35,5 @@ public static class IcoWriter
         using var ms = new MemoryStream();
         resized.Save(ms, ImageFormat.Png);
         return ms.ToArray();
-    }
-
-    private static void WriteContainer(List<(int Size, byte[] Png)> images, string dest)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        using var fs = new FileStream(dest, FileMode.Create, FileAccess.Write);
-
-        Span<byte> header = stackalloc byte[6];
-        header[0] = 0; header[1] = 0;             // reserved
-        header[2] = 1; header[3] = 0;             // type = icon
-        header[4] = (byte)(images.Count & 0xFF);
-        header[5] = (byte)((images.Count >> 8) & 0xFF);
-        fs.Write(header);
-
-        var offset = 6 + 16 * images.Count;
-        Span<byte> entry = stackalloc byte[16];
-        foreach (var (size, png) in images)
-        {
-            entry[0] = (byte)(size >= 256 ? 0 : size);
-            entry[1] = (byte)(size >= 256 ? 0 : size);
-            entry[2] = 0;                          // color count
-            entry[3] = 0;                          // reserved
-            entry[4] = 1; entry[5] = 0;            // planes
-            entry[6] = 32; entry[7] = 0;           // bit count
-            BitConverter.TryWriteBytes(entry[8..12], png.Length);
-            BitConverter.TryWriteBytes(entry[12..16], offset);
-            fs.Write(entry);
-            offset += png.Length;
-        }
-
-        foreach (var (_, png) in images)
-            fs.Write(png);
     }
 }

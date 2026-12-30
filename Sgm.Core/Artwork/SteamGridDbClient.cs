@@ -1,5 +1,5 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -13,9 +13,6 @@ public sealed class SteamGridDbException : Exception
     public SteamGridDbException(string message, Exception? inner = null) : base(message, inner) { }
 }
 
-/// <summary>
-/// SteamGridDB API v2 client: search, per-kind assets and streaming downloads.
-/// </summary>
 public sealed class SteamGridDbClient
 {
     private const string Base = "https://www.steamgriddb.com/api/v2";
@@ -100,121 +97,91 @@ public sealed class SteamGridDbClient
         return true;
     }
 
-    /// <summary>Best candidate: exact (case-insensitive) name match wins; fuzzy only when allowed.</summary>
+    /// <summary>The candidate with the same title; the first result only when fuzzy matches are allowed.</summary>
     public JsonElement? PickGame(string name, bool exactOnly = false)
     {
-        var candidates = SearchGame(name);
-        if (candidates.Count == 0)
-            return null;
-
-        var want = TitleNormalizer.Normalize(name);
-        foreach (var c in candidates)
-        {
-            var candidateName = c.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-            if (want.Length > 0 && TitleNormalizer.Normalize(candidateName) == want)
-                return c;
-        }
-        return exactOnly ? null : candidates[0];
+        var candidates = SearchGame(TitleNormalizer.SearchTerm(name));
+        var match = TitleNormalizer.FindMatch(name,
+            candidates.Select(c => c.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "").ToList());
+        if (match >= 0)
+            return candidates[match];
+        return exactOnly || candidates.Count == 0 ? null : candidates[0];
     }
 
+    /// <summary>Images for a kind, best rated first. Covers in other portrait sizes are the fallback.</summary>
     public List<JsonElement> Assets(int sgdbId, string kind)
     {
-        var query = new Dictionary<string, string> { ["types"] = "static", ["limit"] = "10" };
-        var dim = kind switch
+        // The wide capsule is a grid image in a landscape size.
+        var endpoint = kind == ArtKinds.Wide ? ArtKinds.Cover : kind;
+        List<JsonElement> Query(string? dimensions)
         {
-            "grids" => "600x900",
-            "heroes" => "1920x620",
-            _ => null,
-        };
-        if (dim != null)
-            query["dimensions"] = dim;
-        return Get($"/games/id/{sgdbId}/{kind}", query);
-    }
-
-    public bool Download(string url, string dest)
-    {
-        try
-        {
-            using var response = _client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-            response.EnsureSuccessStatusCode();
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            var tmp = dest + ".tmp";
-            using (var input = response.Content.ReadAsStream())
-            using (var output = File.Create(tmp))
+            var query = new Dictionary<string, string>
             {
-                input.CopyTo(output);
-            }
-            File.Move(tmp, dest, overwrite: true);
-            return true;
+                ["types"] = "static", ["limit"] = "10", ["nsfw"] = "false", ["humor"] = "false",
+            };
+            if (dimensions != null)
+                query["dimensions"] = dimensions;
+            return Get($"/{endpoint}/game/{sgdbId}", query);
         }
-        catch (Exception ex)
+
+        switch (kind)
         {
-            AppLog.Warn($"Artwork download failed {url}: {ex.Message}");
-            return false;
+            case ArtKinds.Cover:
+                var covers = Query("600x900");
+                return covers.Count > 0 ? covers : Query("660x930,342x482");
+            case ArtKinds.Wide:
+                return Query("920x430,460x215");
+            case ArtKinds.Hero:
+                return Query("1920x620,3840x1240,1600x650");
+            default:
+                return Query(null);
         }
     }
 }
 
-/// <summary>SteamGridDB per-game artwork download (keyed, best custom art).</summary>
 public static class SteamGridDbArtwork
 {
-    private static readonly (string Kind, string Template)[] AssetFiles =
-    {
-        ("grids", "{0}p.jpg"),
-        ("heroes", "{0}_hero.jpg"),
-        ("logos", "{0}_logo.png"),
-        ("icons", "{0}.ico"),
-    };
+    private const int MaxTries = 3;
 
-    /// <summary>Download best artwork for one game. Never throws; returns saved files.</summary>
-    public static Dictionary<string, string> Fetch(SteamGridDbClient client, string gameName, uint appid,
-        string gridDir, int? sgdbId = null, bool exactOnly = true)
+    public static Dictionary<string, byte[]> Fetch(SteamGridDbClient client, string gameName,
+        IReadOnlySet<string> kinds, int? sgdbId = null)
     {
-        var saved = new Dictionary<string, string>();
+        var saved = new ConcurrentDictionary<string, byte[]>();
         try
         {
-            var gid = sgdbId;
-            if (gid == null)
+            var id = sgdbId;
+            if (id == null && client.PickGame(gameName, exactOnly: true) is { } picked
+                && picked.TryGetProperty("id", out var idEl))
+                id = idEl.GetInt32();
+            if (id == null)
             {
-                var picked = client.PickGame(gameName, exactOnly);
-                if (picked == null)
-                {
-                    AppLog.Info($"SteamGridDB: no exact match for '{gameName}' — art skipped (pick manually)");
-                    return saved;
-                }
-                gid = picked.Value.TryGetProperty("id", out var idEl) ? idEl.GetInt32() : null;
-                if (gid == null)
-                    return saved;
+                AppLog.Info($"SteamGridDB: no exact match for '{gameName}'");
+                return new Dictionary<string, byte[]>();
             }
 
-            foreach (var (kind, template) in AssetFiles)
+            Parallel.ForEach(kinds, kind =>
             {
-                List<JsonElement> items;
                 try
                 {
-                    items = client.Assets(gid.Value, kind);
+                    var image = client.Assets(id.Value, kind)
+                        .Select(item => item.TryGetProperty("url", out var url) ? url.GetString() ?? "" : "")
+                        .Where(url => url.Length > 0)
+                        .Take(MaxTries)
+                        .Select(url => ImageService.Read(url) is { } bytes ? ImageService.Encode(kind, bytes) : null)
+                        .FirstOrDefault(bytes => bytes != null);
+                    if (image != null)
+                        saved[kind] = image;
                 }
                 catch (SteamGridDbException ex)
                 {
                     AppLog.Warn($"SteamGridDB {kind} for '{gameName}' failed: {ex.Message}");
-                    continue;
                 }
-                if (items.Count == 0)
-                    continue;
-                if (!items[0].TryGetProperty("url", out var urlEl) || urlEl.ValueKind != JsonValueKind.String)
-                    continue;
-                var url = urlEl.GetString();
-                if (string.IsNullOrEmpty(url))
-                    continue;
-                var dest = Path.Combine(gridDir, string.Format(template, appid));
-                if (client.Download(url, dest))
-                    saved[kind] = dest;
-            }
+            });
         }
         catch (SteamGridDbException ex)
         {
-            AppLog.Warn($"Artwork lookup for '{gameName}' failed: {ex.Message}");
+            AppLog.Warn($"SteamGridDB lookup for '{gameName}' failed: {ex.Message}");
         }
-        return saved;
+        return new Dictionary<string, byte[]>(saved);
     }
 }

@@ -19,37 +19,45 @@ public sealed class GameScanner
     public IReadOnlyList<GameInfo> Scan(IReadOnlyCollection<string> launchers, CancellationToken cancellationToken = default)
     {
         var wanted = new HashSet<string>(launchers.Select(l => l.Trim().ToLowerInvariant()));
-        var outGames = new List<GameInfo>();
 
-        void Try(string source, Func<IReadOnlyList<GameInfo>> run)
+        var scanners = new (string Source, Func<IReadOnlyList<GameInfo>> Run)[]
         {
-            if (!wanted.Contains(source))
-                return;
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                var found = run();
-                AppLog.Info($"{source}: {found.Count} game(s)");
-                outGames.AddRange(found);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn($"{source} scan failed: {ex.Message}");
-            }
-        }
+            (GameSource.Epic, () => new EpicScanner(_epicManifests).Scan()),
+            (GameSource.Gog, () => new GogScanner(db: _gogDb).Scan()),
+            (GameSource.Xbox, () => new XboxScanner().Scan()),
+            (GameSource.Ubisoft, () => UbisoftScanner.Scan()),
+            (GameSource.Ea, () => EaScanner.Scan()),
+            (GameSource.BattleNet, () => BattleNetScanner.Scan()),
+            (GameSource.Desktop, () => new DesktopScanner().Scan()),
+        };
 
-        Try(GameSource.Epic, () => new EpicScanner(_epicManifests).Scan());
-        Try(GameSource.Gog, () => new GogScanner(db: _gogDb).Scan());
-        Try(GameSource.Xbox, () => new XboxScanner().Scan());
-        Try(GameSource.Ubisoft, () => UbisoftScanner.Scan());
-        Try(GameSource.Ea, () => EaScanner.Scan());
-        Try(GameSource.BattleNet, () => BattleNetScanner.Scan());
-        Try(GameSource.Desktop, () => new DesktopScanner().Scan());
+        // Results are read back in this order, which decides which store wins a duplicate title.
+        var tasks = scanners
+            .Where(s => wanted.Contains(s.Source))
+            .Select(s => Task.Run(() => RunOne(s.Source, s.Run), cancellationToken))
+            .ToArray();
+        Task.WaitAll(tasks, cancellationToken);
+        var outGames = tasks.SelectMany(t => t.Result);
 
         var unknown = wanted.Where(l => !GameSource.Known.Contains(l)).ToList();
         if (unknown.Count > 0)
             AppLog.Warn($"Unknown launchers ignored: {string.Join(", ", unknown.OrderBy(x => x))}");
 
         return Scanning.DedupeTitles(outGames.Select(g => g.Normalized()));
+    }
+
+    private static IReadOnlyList<GameInfo> RunOne(string source, Func<IReadOnlyList<GameInfo>> run)
+    {
+        try
+        {
+            var found = run();
+            AppLog.Info($"{source}: {found.Count} game(s)");
+            return found;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"{source} scan failed: {ex.Message}");
+            return Array.Empty<GameInfo>();
+        }
     }
 }

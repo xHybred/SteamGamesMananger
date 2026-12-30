@@ -23,7 +23,7 @@
                 <StackPanel>
                     <TextBlock Style="{StaticResource SectionTitle}" Text="SteamGridDB API key" />
                     <TextBlock Style="{StaticResource SmallMutedText}" Margin="0,2,0,8" TextWrapping="Wrap"
-                               Text="Optional. Without a key the app uses automatic store artwork (Epic, GOG, Steam). A key adds custom covers, banners and logos." />
+                               Text="Without a key the app uses automatic store artwork (Epic, GOG, Microsoft, Steam). A key adds custom covers, banners and logos." />
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />

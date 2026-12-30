@@ -26,18 +26,74 @@ public class ShortcutStoreTests
         Assert.Equal(1, s3.Updated);
     }
 
+    private static Dictionary<string, object> With(Dictionary<string, object> entry)
+        => new() { ["shortcuts"] = new Dictionary<string, object> { ["0"] = entry } };
+
     [Fact]
-    public void InSteamSetReadsNameExePairs()
+    public void FindIgnoresPathStyleAndKeepsTheStoredId()
     {
-        var data = new Dictionary<string, object>
+        var data = With(new Dictionary<string, object> { ["appid"] = -5, ["AppName"] = "Demo", ["Exe"] = "C:/DEMO.exe" });
+        Assert.Equal(unchecked((uint)-5), ShortcutStore.AppIdOf(new ShortcutIndex(data).Find(Game())!));
+    }
+
+    [Fact]
+    public void OverwriteKeepsEverythingButTheLaunchFields()
+    {
+        var entry = new Dictionary<string, object>
         {
-            ["shortcuts"] = new Dictionary<string, object>
-            {
-                ["0"] = new Dictionary<string, object> { ["AppName"] = "Demo", ["Exe"] = @"""C:\demo.exe""" },
-            },
+            ["appid"] = -5, ["AppName"] = "Demo", ["Exe"] = @"""C:\demo.exe""", ["StartDir"] = @"""D:\old""",
+            ["LaunchOptions"] = "-mine", ["icon"] = @"C:\my.ico", ["LastPlayTime"] = 123, ["IsHidden"] = 1,
         };
-        var set = ShortcutStore.InSteamSet(data);
-        Assert.Contains(("Demo", @"""C:\demo.exe"""), set);
+        var stats = ShortcutStore.MergeGames(With(entry), new[] { Game() }, overwrite: true);
+
+        Assert.True(stats.Changed);
+        Assert.Equal(@"""C:\""", entry["StartDir"]);
+        Assert.Equal(-5, entry["appid"]);
+        Assert.Equal("-mine", entry["LaunchOptions"]);
+        Assert.Equal(@"C:\my.ico", entry["icon"]);
+        Assert.Equal(123, entry["LastPlayTime"]);
+        Assert.Equal(1, entry["IsHidden"]);
+    }
+
+    [Fact]
+    public void MergeReportsNoChangeWhenShortcutsAreCurrent()
+    {
+        var data = ShortcutStore.Empty();
+        Assert.True(ShortcutStore.MergeGames(data, new[] { Game() }, overwrite: true).Changed);
+        Assert.False(ShortcutStore.MergeGames(data, new[] { Game() }, overwrite: true).Changed);
+    }
+
+    [Fact]
+    public void MovedGameUpdatesItsOldShortcut()
+    {
+        var missing = $@"C:\gone-{Guid.NewGuid():N}\demo.exe";
+        var entry = new Dictionary<string, object> { ["appid"] = -5, ["AppName"] = "Demo", ["Exe"] = $"\"{missing}\"" };
+        var data = With(entry);
+        var stats = ShortcutStore.MergeGames(data, new[] { Game() }, overwrite: false);
+
+        Assert.Equal((0, 1), (stats.Added, stats.Updated));
+        Assert.Equal(@"""C:\demo.exe""", entry["Exe"]);
+        Assert.Equal(-5, entry["appid"]);
+        Assert.Single((Dictionary<string, object>)data["shortcuts"]);
+    }
+
+    [Fact]
+    public void SetIconsKeepsAnIconTheUserPicked()
+    {
+        var custom = Path.GetTempFileName();
+        try
+        {
+            var entry = new Dictionary<string, object> { ["AppName"] = "Demo", ["Exe"] = @"""C:\demo.exe""", ["icon"] = custom };
+            var icons = new[] { (Game(), @"C:\grid\1.ico") };
+            Assert.False(ShortcutStore.SetIcons(With(entry), icons, @"C:\grid"));
+            entry["icon"] = "";
+            Assert.True(ShortcutStore.SetIcons(With(entry), icons, @"C:\grid"));
+            Assert.Equal(@"C:\grid\1.ico", entry["icon"]);
+        }
+        finally
+        {
+            File.Delete(custom);
+        }
     }
 
     [Fact]
@@ -96,10 +152,54 @@ public class ShortcutStoreTests
             var secondBackup = ShortcutStore.Write(path, loaded);
             Assert.NotNull(secondBackup);
             Assert.True(File.Exists(secondBackup));
+
+            var thirdBackup = ShortcutStore.Write(path, loaded);
+            Assert.NotEqual(secondBackup, thirdBackup);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void RenamedShortcutIsNotAddedTwice()
+    {
+        var game = Game("Halo Infinite", @"C:\Windows\explorer.exe");
+        game.LaunchOptions = @"shell:AppsFolder\Halo!Game";
+        var data = With(new Dictionary<string, object>
+        {
+            ["AppName"] = "HaloInfinite", ["Exe"] = @"""C:\Windows\explorer.exe""", ["LaunchOptions"] = @"shell:AppsFolder\Halo!Game -mine",
+        });
+        var stats = ShortcutStore.MergeGames(data, new[] { game }, overwrite: true);
+
+        Assert.Equal((0, 1), (stats.Added, stats.Updated));
+        Assert.Equal(@"shell:AppsFolder\Halo!Game -mine", ShortcutStore.Entries(data).Single()["LaunchOptions"]);
+        Assert.Equal(1, ShortcutStore.RemoveGames(data, new[] { game }));
+    }
+
+    [Fact]
+    public void GamesSharingALauncherStaySeparate()
+    {
+        const string launcher = @"C:\bnet\Battle.net.exe";
+        var data = ShortcutStore.Empty();
+        GameInfo Launcher(string name, string options) => new() { Name = name, Exe = launcher, LaunchOptions = options, IconExe = @"C:\g\" + name + ".exe" };
+        var stats = ShortcutStore.MergeGames(data,
+            new[] { Launcher("A", ""), Launcher("B", ""), Launcher("C", "--exec=1"), Launcher("D", "--exec=12") }, overwrite: false);
+        Assert.Equal(4, stats.Added);
+    }
+
+    [Fact]
+    public void MovedGameKeepsTheUsersLaunchOptions()
+    {
+        var entry = new Dictionary<string, object>
+        {
+            ["AppName"] = "Demo", ["Exe"] = $@"""C:\gone-{Guid.NewGuid():N}\demo.exe""", ["LaunchOptions"] = "-mine",
+        };
+        var game = Game();
+        game.LaunchOptions = "-new";
+        ShortcutStore.MergeGames(With(entry), new[] { game }, overwrite: false);
+        Assert.Equal(@"""C:\demo.exe""", entry["Exe"]);
+        Assert.Equal("-mine", entry["LaunchOptions"]);
     }
 }

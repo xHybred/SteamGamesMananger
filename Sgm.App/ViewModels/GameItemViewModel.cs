@@ -23,7 +23,6 @@ public sealed partial class GameItemViewModel : ObservableObject
     [ObservableProperty] private bool _ownedOnSteam;
     [ObservableProperty] private bool _isAdding;
     [ObservableProperty] private string _artStatus = "";
-    [ObservableProperty] private string? _coverPath;
     [ObservableProperty] private BitmapImage? _coverImage;
 
     public GameItemViewModel(GameInfo game)
@@ -55,9 +54,8 @@ public sealed partial class GameItemViewModel : ObservableObject
 
     partial void OnArtStatusChanged(string value) => OnPropertyChanged(nameof(StatusText));
 
-    partial void OnCoverPathChanged(string? value) => CoverImage = LoadImage(value);
-
-    private static BitmapImage? LoadImage(string? path)
+    /// <summary>Decode a cover. The result is frozen, so this can run off the UI thread.</summary>
+    public static BitmapImage? LoadImage(string? path)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
             return null;

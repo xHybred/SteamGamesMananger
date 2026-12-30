@@ -1,8 +1,10 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.RegularExpressions;
 using Sgm.Core.Models;
+using Sgm.Core.Text;
 
 namespace Sgm.Core.Scanners;
 
@@ -14,13 +16,6 @@ public static partial class UbisoftScanner
 {
     public const string AssetsBase = "https://ubistatic3-a.akamaihd.net/orbit/uplay_launcher_3_0/assets/";
 
-    private static readonly string[] ExcludedExeTokens =
-    {
-        "setup", "unins", "uninstall", "crash", "redist", "helper", "cleanup",
-        "dxsetup", "vc_redist", "_be", "eac", "bootstrap", "updater", "launcher",
-        "sen_launcher", "eaanticheat", "installer",
-    };
-
     private static readonly (string Field, string Kind)[] ArtFields =
     {
         ("thumb_image", "grids"),
@@ -29,26 +24,6 @@ public static partial class UbisoftScanner
 
     [GeneratedRegex(@"^\s*([A-Za-z_]+):\s*(\S.*?)\s*$", RegexOptions.Multiline)]
     private static partial Regex FieldRegex();
-
-    /// <summary>Largest plausible game executable directly inside the folder.</summary>
-    public static string? PickMainExe(string folder)
-    {
-        if (!Directory.Exists(folder))
-            return null;
-        try
-        {
-            var candidates = Directory.EnumerateFiles(folder, "*.exe")
-                .Where(p => !ExcludedExeTokens.Any(t => Path.GetFileName(p).ToLowerInvariant().Contains(t)))
-                .ToList();
-            if (candidates.Count == 0)
-                return null;
-            return candidates.OrderByDescending(p => new FileInfo(p).Length).First();
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
     private static int ConvertValue(int value)
     {
@@ -230,6 +205,20 @@ public static partial class UbisoftScanner
         }
     }
 
+    /// <summary>
+    /// The folder name, or the uninstall record's title when the game was installed into a
+    /// differently named folder.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private static string TitleFor(string folderName, string installId)
+    {
+        var title = RegistryReader.Value(
+            $@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install {installId}", "DisplayName").Trim();
+        return title.Length == 0 || TitleNormalizer.Normalize(title) == TitleNormalizer.Normalize(folderName)
+            ? folderName
+            : title;
+    }
+
     public static List<GameInfo> Scan()
     {
         var result = new List<GameInfo>();
@@ -245,14 +234,18 @@ public static partial class UbisoftScanner
             var folder = NormalizeInstallDir(raw);
             if (folder == null || !Directory.Exists(folder))
                 continue;
-            if (!seenDirs.Add(folder))
+            if (MainExe.IsInSteamLibrary(folder) || !seenDirs.Add(folder))
                 continue;
 
-            var name = Path.GetFileName(folder).Trim();
-            if (name.EndsWith(" TS", StringComparison.OrdinalIgnoreCase))
+            var key = row.GetValueOrDefault("_key", "");
+            var folderName = Path.GetFileName(folder).Trim();
+            var name = TitleFor(folderName, key);
+            if (folderName.EndsWith(" TS", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(" TS", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith("Test Server", StringComparison.OrdinalIgnoreCase))
                 continue; // Ubisoft's Test Server build of the same game
 
-            var exe = PickMainExe(folder);
+            var exe = MainExe.Find(folder);
             if (exe == null)
                 continue;
 
@@ -262,10 +255,10 @@ public static partial class UbisoftScanner
                 Exe = exe,
                 StartDir = folder,
                 Source = GameSource.Ubisoft,
-                SourceId = row.GetValueOrDefault("_key", ""),
+                SourceId = key,
+                IconExe = exe,
                 Tags = { "Ubisoft" },
             };
-            var key = row.GetValueOrDefault("_key", "");
             if (int.TryParse(key, out var installId) && artById.TryGetValue(installId, out var art))
                 foreach (var (k, v) in art)
                     g.ArtUrls[k] = v;

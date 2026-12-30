@@ -31,7 +31,8 @@ public static class BinaryVdf
 
     private static Dictionary<string, object> ReadObject(byte[] buf, ref int pos, bool topLevel)
     {
-        var result = new Dictionary<string, object>();
+        // Steam and other tools write the same field with different casing.
+        var result = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         while (pos < buf.Length)
         {
             var type = buf[pos++];

@@ -39,6 +39,7 @@ public sealed class DesktopScanner : IScanner
                     LaunchOptions = "-ide",
                     Source = GameSource.Desktop,
                     SourceId = "roblox-studio",
+                    IconExe = studio,
                     Tags = { "Roblox" },
                 });
                 break;

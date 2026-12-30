@@ -51,21 +51,17 @@ own files. A SteamGridDB key is optional, not required.
 
 | Launcher | Detection | Artwork |
 | --- | --- | --- |
-| **Epic Games** | `Manifests/*.item` | `catcache.bin` catalog cache, then online search |
+| **Epic Games** | Installed games | Launcher cache, then the Steam store |
 | **GOG Galaxy** | Registry install path plus `galaxy-2.0.db` | Galaxy web cache, then catalog |
-| **Xbox / Game Pass** | AppX packages or GDK game folders registered by a `.GamingRoot` marker | `MicrosoftGame.config` art and package manifest logos |
-| **Ubisoft Connect** | Registry install records | Local configurations cache (Ubisoft CDN thumbnails and logos) |
+| **Xbox / Game Pass** | Installed games | Microsoft Store catalog, then the game's own logos |
+| **Ubisoft Connect** | Installed games | Launcher cache, then the Steam store |
 | **EA app** | Uninstall records | Bundled title list, then the game's executable icon |
 | **Battle.net** | Agent `product.db` | `aggregate.json` logos, then hosted covers |
 | **Desktop** | Installed Roblox Studio versions | Steam store artwork |
 
 ### Xbox and Game Pass
 
-Packaged Xbox games are only listed when Windows has registered them as real games: the package
-identity must match a `MicrosoftGame.config` inside an install folder recorded by a `.GamingRoot`
-drive marker. Unpackaged GDK titles found through the same marker are listed directly. Frameworks,
-resource packages, and Microsoft Store apps without that registration are excluded, which keeps
-the list free of runtimes, codecs, language packs and storefront utilities. Packaged titles launch
+Packaged titles launch
 through `explorer.exe shell:AppsFolder\...`, exactly like the Xbox app does; unpackaged GDK titles
 launch their executable directly.
 
@@ -84,11 +80,12 @@ them and no other source contradicts the code.
 
 ## Artwork
 
-Steam expects four image types per shortcut:
+Steam shows five images per shortcut:
 
 | Type | File | Size |
 | --- | --- | --- |
 | Cover | `<appid>p.jpg` | 600 x 900 |
+| Wide cover | `<appid>.jpg` | 920 x 430 |
 | Hero | `<appid>_hero.jpg` | 1920 x 620 |
 | Logo | `<appid>_logo.png` | Transparent PNG |
 | Icon | `<appid>.ico` | 256 x 256 PNG |
@@ -142,7 +139,7 @@ sgm --user-id 12345678 --force
 | `--api-key <key>` | SteamGridDB key, or set `STEAMGRIDDB_API_KEY` |
 | `--no-artwork` | Skip artwork downloads and composition |
 | `--dry-run` | Report what would change without writing |
-| `--overwrite` | Update shortcuts that were already imported |
+| `--overwrite` | Update shortcuts and artwork you already imported |
 | `--force` | Write even while Steam is running |
 | `--prune` | Remove OS and UWP junk entries before merging |
 | `--include <text>` | Only import games whose name contains the text |

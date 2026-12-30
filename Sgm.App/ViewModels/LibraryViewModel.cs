@@ -12,7 +12,6 @@ using Sgm.Core.Scanners;
 using Sgm.Core.Services;
 using Sgm.Core.Steam;
 using Sgm.Core.Text;
-using Sgm.Core.Vdf;
 
 namespace Sgm.App.ViewModels;
 
@@ -30,6 +29,7 @@ public sealed partial class LibraryViewModel : ObservableObject
     private HashSet<GameKey> _steamState = new();
     private HashSet<string> _steamTitles = new();
     private CancellationTokenSource? _scanCts;
+    private CancellationTokenSource? _coverCts;
 
     public ObservableCollection<GameItemViewModel> Games { get; } = new();
     public ObservableCollection<GameRowViewModel> GameRows { get; } = new();
@@ -238,9 +238,14 @@ public sealed partial class LibraryViewModel : ObservableObject
             var scanner = new GameScanner();
             var games = await Task.Run(() => scanner.Scan(GameSource.Order, token), token);
 
+            var covers = _all.Where(g => g.CoverImage != null).ToDictionary(g => g.Key, g => g.CoverImage);
             _all.Clear();
             foreach (var game in games)
-                _all.Add(new GameItemViewModel(game));
+            {
+                var item = new GameItemViewModel(game);
+                item.CoverImage = covers.GetValueOrDefault(item.Key);
+                _all.Add(item);
+            }
 
             _sourceCounts.Clear();
             foreach (var game in _all)
@@ -264,7 +269,7 @@ public sealed partial class LibraryViewModel : ObservableObject
             _scanCts = null;
         }
 
-        await LoadCoversAsync();
+        _ = LoadCoversAsync(_all.Where(g => g.CoverImage == null).ToList());
     }
 
     [RelayCommand]
@@ -289,33 +294,20 @@ public sealed partial class LibraryViewModel : ObservableObject
         if (accountDirs.Count == 0)
             AppLog.Warn("No accounts checked \u2014 'In Steam' status will be empty.");
 
+        var games = _all.ToList();
         var (state, titles, artStatus) = await Task.Run(() =>
         {
-            var states = new List<HashSet<(string Name, string Exe)>>();
-            foreach (var dir in accountDirs)
-            {
-                try
-                {
-                    states.Add(ShortcutStore.InSteamSet(ShortcutStore.Load(SteamPaths.ShortcutsPath(dir))));
-                }
-                catch (InvalidDataException)
-                {
-                    // Corrupt account file: skip its state.
-                }
-            }
-
+            var accounts = accountDirs.Select(SteamAccount.Load).ToList();
             var inSteam = new HashSet<GameKey>();
             var art = new Dictionary<GameKey, string>();
-            foreach (var game in _all)
+            foreach (var game in games)
             {
-                var key = game.Key;
-                var pair = ShortcutStore.NameExe(game.Game);
-                if (states.Any(s => s.Contains(pair)))
-                    inSteam.Add(key);
+                if (accounts.Any(a => a.Contains(game.Game)))
+                    inSteam.Add(game.Key);
 
-                var kinds = ArtworkService.ExistingKinds(game.Game, accountDirs);
-                if (kinds.Count > 0)
-                    art[key] = PrettyArt(kinds);
+                var kinds = accounts.Select(a => a.Grid.Kinds(a.AppId(game.Game))).FirstOrDefault(k => k.Count > 0);
+                if (kinds != null)
+                    art[game.Key] = PrettyArt(kinds);
             }
 
             var owned = SteamLibrary.InstalledTitles(steamDir);
@@ -340,42 +332,52 @@ public sealed partial class LibraryViewModel : ObservableObject
     {
         string Pretty(string kind) => kind switch
         {
-            "grids" => "Cover",
-            "heroes" => "Banner",
-            "logos" => "Logo",
-            "icons" => "Icon",
+            ArtKinds.Cover => "Cover",
+            ArtKinds.Wide => "Wide cover",
+            ArtKinds.Hero => "Banner",
+            ArtKinds.Logo => "Logo",
+            ArtKinds.Icon => "Icon",
             _ => kind,
         };
         return string.Join(", ", kinds.Select(Pretty));
     }
 
-    private async Task LoadCoversAsync()
+    private async Task LoadCoversAsync(IReadOnlyList<GameItemViewModel> games)
     {
+        _coverCts?.Cancel();
+        var cts = _coverCts = new CancellationTokenSource();
         var accountDirs = _shell.AllAccountDirs();
-        var found = 0;
-        foreach (var game in _all)
+        try
         {
-            if (game.CoverImage != null)
+            var accounts = await Task.Run(() => accountDirs.Select(SteamAccount.Load).ToList(), cts.Token);
+            using var slots = new SemaphoreSlim(6);
+            await Task.WhenAll(games.Select(async game =>
             {
-                found++;
-                continue;
-            }
-            var game1 = game;
-            try
-            {
-                var path = await Task.Run(() => ThumbnailService.Resolve(game1.Game, accountDirs));
-                if (!string.IsNullOrEmpty(path))
+                await slots.WaitAsync(cts.Token);
+                try
                 {
-                    game1.CoverPath = path;
-                    found++;
+                    var image = await Task.Run(() => GameItemViewModel.LoadImage(ThumbnailService.Resolve(game.Game, accounts)), cts.Token);
+                    if (image != null && !cts.IsCancellationRequested)
+                        game.CoverImage = image;
                 }
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn($"Cover failed for {game.Name}: {ex.Message}");
-            }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    AppLog.Warn($"Cover failed for {game.Name}: {ex.Message}");
+                }
+                finally
+                {
+                    slots.Release();
+                }
+            }));
+            AppLog.Info($"Cover pass: {_all.Count(g => g.CoverImage != null)}/{_all.Count} cover(s) resolved.");
         }
-        AppLog.Info($"Cover pass: {found}/{_all.Count} cover(s) resolved.");
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error($"Cover pass failed: {ex}");
+        }
     }
 
     // ------------------------------------------------------------------ filtering
@@ -549,36 +551,32 @@ public sealed partial class LibraryViewModel : ObservableObject
                 game.IsAdding = true;
 
             var gameModels = games.Select(g => g.Game).ToList();
-            foreach (var dir in accounts)
-            {
-                var result = await Task.Run(() =>
-                    SteamWriter.WriteAccount(dir, gameModels, _shell.Settings.Overwrite));
-                if (result.Error != null)
-                {
-                    AppLog.Error($"[{Path.GetFileName(dir)}] write failed: {result.Error}");
-                    continue;
-                }
-            }
+            var overwrite = _shell.Settings.Overwrite;
+            var results = await Task.Run(() => accounts
+                .Select(dir => SteamWriter.WriteAccount(dir, gameModels, overwrite))
+                .ToList());
+            var failed = results.Where(r => r.Error != null).ToList();
+            foreach (var result in failed)
+                AppLog.Error($"[{Path.GetFileName(result.UserDir)}] write failed: {result.Error}");
 
-            if (_shell.Settings.Artwork)
+            if (_shell.Settings.Artwork && failed.Count < results.Count)
             {
                 var client = _shell.CreateArtClient();
                 var overrides = games
                     .Where(g => _overrides.ContainsKey(g.Key))
                     .ToDictionary(g => g.Name, g => _overrides[g.Key].Id);
-                var cache = new Dictionary<uint, Dictionary<string, string>>();
-                foreach (var dir in accounts)
-                {
-                    var dir1 = dir;
-                    var (_, _, newCache) = await Task.Run(() =>
-                        ArtworkService.ForAccount(client, gameModels, dir1, cache, overrides));
-                    cache = newCache;
-                }
+                var written = results.Where(r => r.Error == null).Select(r => r.UserDir).ToList();
+                var force = _shell.Settings.Force;
+                await Task.Run(() => ArtworkService.Fill(client, gameModels, written, overrides, force: force));
+                _ = LoadCoversAsync(_all.Where(g => g.CoverImage == null || games.Contains(g)).ToList());
             }
 
             await RefreshStatesAsync();
             ApplyFilter();
-            _shell.Flash("Added. Restart Steam to see changes.");
+            if (failed.Count > 0)
+                _shell.Flash("Couldn't write shortcuts. See the log for details.", isError: true);
+            else
+                _shell.Flash("Added. Restart Steam to see changes.");
         }
         catch (Exception ex)
         {
@@ -627,17 +625,23 @@ public sealed partial class LibraryViewModel : ObservableObject
                 game.IsAdding = true;
 
             var gameModels = games.Select(g => g.Game).ToList();
+            var failed = false;
             foreach (var dir in accounts)
             {
-                var (removed, backup, error) = await Task.Run(() =>
+                var (_, _, error) = await Task.Run(() =>
                     SteamWriter.RemoveAccount(dir, gameModels));
-                if (error != null)
-                    AppLog.Error($"[{Path.GetFileName(dir)}] remove failed: {error}");
+                if (error == null)
+                    continue;
+                failed = true;
+                AppLog.Error($"[{Path.GetFileName(dir)}] remove failed: {error}");
             }
 
             await RefreshStatesAsync();
             ApplyFilter();
-            _shell.Flash("Removed. Restart Steam to see changes.");
+            if (failed)
+                _shell.Flash("Couldn't write shortcuts. See the log for details.", isError: true);
+            else
+                _shell.Flash("Removed. Restart Steam to see changes.");
         }
         catch (Exception ex)
         {
@@ -685,7 +689,7 @@ public sealed partial class LibraryViewModel : ObservableObject
         string autoInfo;
         try
         {
-            autoInfo = await Task.Run(() => AutoArtwork.MatchLabel(game.Name, game.Source));
+            autoInfo = await Task.Run(() => AutoArtwork.MatchLabel(game.Game));
         }
         catch
         {

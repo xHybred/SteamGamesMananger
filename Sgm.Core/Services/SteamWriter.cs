@@ -39,7 +39,7 @@ public static class SteamWriter
                 pruned = ShortcutStore.PruneSystemEntries(data);
 
             var stats = ShortcutStore.MergeGames(data, games, overwrite);
-            var backup = ShortcutStore.Write(path, data);
+            var backup = stats.Changed || pruned > 0 ? ShortcutStore.Write(path, data) : null;
             return new WriteResult(userDir, stats.Added, stats.Updated, stats.Skipped, pruned, backup, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

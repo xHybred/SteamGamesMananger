@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Sgm.Core.Artwork;
 using Sgm.Core.Configuration;
 using Sgm.Core.Logging;
@@ -134,6 +134,7 @@ internal static class Program
         }
 
         var failed = false;
+        var written = new List<string>();
         foreach (var d in userDirs)
         {
             var res = SteamWriter.WriteAccount(d, games, options.Overwrite, options.Prune);
@@ -143,6 +144,7 @@ internal static class Program
                 failed = true;
                 continue;
             }
+            written.Add(d);
             Console.WriteLine($"[{SteamWriter.AccountLabel(steamDir, d, users)}] +{res.Added} added, " +
                               $"~{res.Updated} updated, ={res.Skipped} skipped, -{res.Pruned} pruned.");
             if (res.Backup != null)
@@ -174,14 +176,8 @@ internal static class Program
             Console.WriteLine("No SteamGridDB key — using fully automatic store artwork.");
         }
 
-        var cache = new Dictionary<uint, Dictionary<string, string>>();
-        foreach (var d in userDirs)
-        {
-            var result = ArtworkService.ForAccount(client, games, d, cache);
-            cache = result.Cache;
-            Console.WriteLine($"[{Path.GetFileName(d)}] Artwork: {result.Ok} succeeded, {result.Fail} without art. " +
-                              $"Grid dir: {SteamPaths.GridDir(d)}");
-        }
+        var art = ArtworkService.Fill(client, games, written, refresh: options.Overwrite, force: options.Force);
+        Console.WriteLine($"Artwork: {art.Ok} game(s) with artwork, {art.Fail} without.");
         Console.WriteLine("Restart Steam to see new shortcuts and artwork.");
         return failed ? 1 : 0;
     }
@@ -287,7 +283,7 @@ internal static class Program
             "  --no-artwork           Skip artwork downloads\n" +
             "  --dry-run              Scan + report without writing\n" +
             "  --force                Write even if Steam is running (risky)\n" +
-            "  --overwrite            Update already-imported shortcuts\n" +
+            "  --overwrite            Update shortcuts and artwork you already imported\n" +
             "  --prune                Remove OS/system UWP junk entries before merging\n" +
             "  --include TEXT         Only import games whose name contains this text\n" +
             "  --epic-manifests DIR   Override Epic Manifests dir\n" +

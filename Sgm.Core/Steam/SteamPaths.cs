@@ -90,6 +90,7 @@ public static class SteamPaths
         return null;
     }
 
+    /// <summary>Numeric account folders. Folder 0 holds Steam's signed-out state, so it's left out.</summary>
     public static List<string> UserDataDirs(string steamDir)
     {
         var baseDir = Path.Combine(steamDir, "userdata");
@@ -97,27 +98,15 @@ public static class SteamPaths
             return new List<string>();
 
         return Directory.EnumerateDirectories(baseDir)
-            .Where(d => Path.GetFileName(d).All(char.IsDigit) && Path.GetFileName(d).Length > 0)
+            .Where(d => Path.GetFileName(d) is { Length: > 0 } name && name != "0" && name.All(char.IsAsciiDigit))
             .OrderBy(d => d, StringComparer.Ordinal)
             .ToList();
     }
 
-    public static string ConfigDir(string userDir)
-    {
-        var c = Path.Combine(userDir, "config");
-        Directory.CreateDirectory(c);
-        return c;
-    }
+    /// <summary>The account's artwork folder. It may not exist yet.</summary>
+    public static string GridDir(string userDir) => Path.Combine(userDir, "config", "grid");
 
-    public static string GridDir(string userDir)
-    {
-        var g = Path.Combine(ConfigDir(userDir), "grid");
-        Directory.CreateDirectory(g);
-        return g;
-    }
-
-    public static string ShortcutsPath(string userDir)
-        => Path.Combine(ConfigDir(userDir), "shortcuts.vdf");
+    public static string ShortcutsPath(string userDir) => Path.Combine(userDir, "config", "shortcuts.vdf");
 
     /// <summary>All numeric userdata dirs, or only the requested ids.</summary>
     public static List<string> ResolveAllUserDirs(string steamDir, IReadOnlyList<string>? userIds = null)

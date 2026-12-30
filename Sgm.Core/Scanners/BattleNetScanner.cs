@@ -333,6 +333,7 @@ public static class BattleNetScanner
                 LaunchOptions = LaunchOptionsFor(info.Value.Uid, productCode),
                 Source = GameSource.BattleNet,
                 SourceId = info.Value.Uid,
+                IconExe = MainExe.Find(folder) ?? "",
                 Tags = { "Battle.net" },
             };
             g.ArtUrls["grids"] = cover;

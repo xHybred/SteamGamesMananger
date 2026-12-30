@@ -2,40 +2,53 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
-using Microsoft.Win32;
+using System.Xml.Linq;
 using Sgm.Core.Models;
 using Sgm.Core.Text;
-using Sgm.Core.Utilities;
 
 namespace Sgm.Core.Scanners;
 
 /// <summary>
-/// EA App games from Uninstall records holding an EAInstaller / Cleanup.exe marker,
-/// with art from the bundled title list (then the exe's own icon).
+/// EA App games from their uninstall records and install folders, with covers and logos
+/// from the bundled title list.
 /// </summary>
 public static class EaScanner
 {
-    private static readonly Lazy<List<JsonElement>> Catalog = new(LoadCatalog);
+    private const double MinSimilarity = 0.85;
 
-    private static List<JsonElement> LoadCatalog()
+    private static readonly string[] LauncherNames = { "EA app", "EA Desktop", "Origin" };
+
+    private sealed record CatalogEntry(string Title, string Cover, string Logo);
+
+    private static readonly Lazy<List<CatalogEntry>> Catalog = new(LoadCatalog);
+
+    private static List<CatalogEntry> LoadCatalog()
     {
         var asm = Assembly.GetExecutingAssembly();
         var name = asm.GetManifestResourceNames()
             .FirstOrDefault(n => n.EndsWith("ea_app_titles.json", StringComparison.OrdinalIgnoreCase));
         if (name == null)
-            return new List<JsonElement>();
+            return new List<CatalogEntry>();
 
         try
         {
             using var stream = asm.GetManifestResourceStream(name)!;
             using var doc = JsonDocument.Parse(stream);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array)
-                return new List<JsonElement>();
-            return doc.RootElement.EnumerateArray().Select(e => e.Clone()).ToList();
+            return doc.RootElement.EnumerateArray()
+                .Select(e =>
+                {
+                    var pack = CatalogUrl(e, "packArtImage");
+                    return new CatalogEntry(
+                        TitleNormalizer.Normalize(e.TryGetProperty("title", out var t) ? t.GetString() ?? "" : ""),
+                        pack.Length > 0 ? pack : CatalogUrl(e, "keyArtImage"),
+                        CatalogUrl(e, "logoImage"));
+                })
+                .Where(e => e.Title.Length > 0)
+                .ToList();
         }
-        catch
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            return new List<JsonElement>();
+            return new List<CatalogEntry>();
         }
     }
 
@@ -50,49 +63,40 @@ public static class EaScanner
         return "";
     }
 
-    /// <summary>Cover art from the title list: exact title first, then closest at 60% or more.</summary>
+    /// <summary>Cover and logo from the title list: the exact title, or a near spelling with the same numbers.</summary>
     public static Dictionary<string, string> Art(string name)
     {
+        var art = new Dictionary<string, string>();
         var want = TitleNormalizer.Normalize(name);
         if (want.Length == 0)
-            return new Dictionary<string, string>();
+            return art;
 
-        JsonElement? best = null;
-        var bestScore = 0.0;
-        foreach (var entry in Catalog.Value)
+        var best = Catalog.Value.FirstOrDefault(e => e.Title == want);
+        if (best == null)
         {
-            var title = TitleNormalizer.Normalize(entry.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "");
-            if (title.Length == 0)
-                continue;
-            if (title == want)
-            {
-                best = entry;
-                bestScore = 1.0;
-                break;
-            }
-            var score = Similarity(want, title);
-            if (score > bestScore)
-            {
-                best = entry;
-                bestScore = score;
-            }
+            var numbers = NumberTokens(want);
+            best = Catalog.Value
+                .Where(e => Math.Abs(e.Title.Length - want.Length) <= want.Length * (1 - MinSimilarity) + 1
+                            && NumberTokens(e.Title).SequenceEqual(numbers))
+                .Select(e => (Entry: e, Score: Similarity(want, e.Title)))
+                .Where(m => m.Score >= MinSimilarity)
+                .OrderByDescending(m => m.Score)
+                .Select(m => m.Entry)
+                .FirstOrDefault();
         }
+        if (best == null)
+            return art;
 
-        if (best == null || bestScore < 0.6)
-            return new Dictionary<string, string>();
-
-        var art = new Dictionary<string, string>();
-        var pack = CatalogUrl(best.Value, "packArtImage");
-        var key = CatalogUrl(best.Value, "keyArtImage");
-        var logo = CatalogUrl(best.Value, "logoImage");
-        if (pack.Length > 0 || key.Length > 0)
-            art["grids"] = pack.Length > 0 ? pack : key;
-        if (key.Length > 0)
-            art["heroes"] = key;
-        if (logo.Length > 0)
-            art["logos"] = logo;
+        if (best.Cover.Length > 0)
+            art[best.Cover.Contains("9x16", StringComparison.OrdinalIgnoreCase) ? "grids" : "squares"] = best.Cover;
+        if (best.Logo.Length > 0)
+            art["logos"] = best.Logo;
         return art;
     }
+
+    /// <summary>Digits and roman numerals in a title; "Battlefield 1" and "Battlefield 4" are different games.</summary>
+    private static List<string> NumberTokens(string title)
+        => title.Split(' ').Where(w => w.Any(char.IsDigit) || (w.Length > 0 && w.All("ivx".Contains))).ToList();
 
     private static double Similarity(string a, string b)
     {
@@ -124,16 +128,6 @@ public static class EaScanner
         return prev[b.Length];
     }
 
-    private static Dictionary<string, string> ExeIconArt(string exe)
-    {
-        var sha = System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(exe));
-        var hash = Convert.ToHexString(sha).ToLowerInvariant();
-        var dest = Path.Combine(Path.GetTempPath(), "sgm_icons", $"{hash}.png");
-        return ExeIconExtractor.ExtractPng(exe, dest)
-            ? new Dictionary<string, string> { ["icons"] = dest }
-            : new Dictionary<string, string>();
-    }
-
     public static bool IsEaUninstall(string uninstallString)
         => !string.IsNullOrWhiteSpace(uninstallString)
            && uninstallString.Contains("EAInstaller", StringComparison.OrdinalIgnoreCase)
@@ -145,82 +139,80 @@ public static class EaScanner
         if (!OperatingSystem.IsWindows())
             return result;
 
-        const string uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-        var seen = new HashSet<(string Name, string Folder)>();
+        var seenFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+        void Add(string name, string folder, string id)
         {
-            foreach (var view in new[] { RegistryView.Registry32, RegistryView.Registry64 })
+            folder = folder.Trim().Trim('"').TrimEnd('\\', '/');
+            if (name.Length == 0 || folder.Length == 0 || !Directory.Exists(folder)
+                || MainExe.IsInSteamLibrary(folder) || !seenFolders.Add(folder))
+                return;
+            var exe = FindExe(folder);
+            if (exe == null)
+                return;
+
+            var game = new GameInfo
             {
-                RegistryKey? baseKey;
-                try
-                {
-                    baseKey = RegistryKey.OpenBaseKey(hive, view).OpenSubKey(uninstall);
-                }
-                catch
-                {
-                    continue;
-                }
-                if (baseKey == null)
-                    continue;
+                Name = name,
+                Exe = exe,
+                StartDir = folder,
+                Source = GameSource.Ea,
+                SourceId = id,
+                IconExe = exe,
+                Tags = { "EA" },
+            };
+            foreach (var (kind, url) in Art(name))
+                game.ArtUrls[kind] = url;
+            result.Add(game);
+        }
 
-                using (baseKey)
-                {
-                    foreach (var sub in baseKey.GetSubKeyNames())
-                    {
-                        try
-                        {
-                            using var key = baseKey.OpenSubKey(sub);
-                            if (key == null)
-                                continue;
+        foreach (var row in RegistryReader.Values(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                     "DisplayName", "InstallLocation", "UninstallString"))
+        {
+            var name = row["DisplayName"].Trim();
+            if (IsEaUninstall(row["UninstallString"]) && !LauncherNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                Add(name, row["InstallLocation"], row["_key"]);
+        }
 
-                            var name = key.GetValue("DisplayName")?.ToString()?.Trim() ?? "";
-                            var folder = (key.GetValue("InstallLocation")?.ToString() ?? "").Trim().Trim('"');
-                            var uninstallString = key.GetValue("UninstallString")?.ToString() ?? "";
-
-                            if (name.Length == 0 || folder.Length == 0 || !Directory.Exists(folder))
-                                continue;
-
-                            var lowered = name.ToLowerInvariant();
-                            if (lowered.Contains("ea app") || lowered.Contains("ea desktop") || lowered.Contains("origin"))
-                                continue; // the launcher itself
-
-                            if (!IsEaUninstall(uninstallString))
-                                continue;
-
-                            if (!seen.Add((name, folder)))
-                                continue;
-
-                            var exe = UbisoftScanner.PickMainExe(folder);
-                            if (exe == null)
-                                continue;
-
-                            var art = Art(name);
-                            if (art.Count == 0)
-                                art = ExeIconArt(exe);
-
-                            var g = new GameInfo
-                            {
-                                Name = name,
-                                Exe = exe,
-                                StartDir = folder,
-                                Source = GameSource.Ea,
-                                SourceId = sub,
-                                Tags = { "EA" },
-                            };
-                            foreach (var (k, v) in art)
-                                g.ArtUrls[k] = v;
-                            result.Add(g);
-                        }
-                        catch
-                        {
-                            // skip unreadable subkey
-                        }
-                    }
-                }
-            }
+        // Games whose uninstall record is missing still have an install folder here.
+        foreach (var row in RegistryReader.Values(@"SOFTWARE\EA Games", "Install Dir", "DisplayName"))
+        {
+            var folder = row["Install Dir"].Trim().Trim('"');
+            if (folder.Length > 0 && File.Exists(InstallerData(folder)))
+                Add(row["DisplayName"].Trim() is { Length: > 0 } title ? title : row["_key"], folder, row["_key"]);
         }
 
         return result;
+    }
+
+    private static string InstallerData(string folder) => Path.Combine(folder, "__Installer", "installerdata.xml");
+
+    /// <summary>The folder's own executable, then the one its installer data names, then its subfolders.</summary>
+    private static string? FindExe(string folder)
+    {
+        try
+        {
+            if (MainExe.FindTopLevel(folder) is { } top)
+                return top;
+            var path = InstallerData(folder);
+            if (File.Exists(path))
+            {
+                var exe = XDocument.Load(path).Descendants()
+                    .Where(el => el.Name.LocalName == "launcher"
+                                 && !el.Elements().Any(c => c.Name.LocalName == "trial" && c.Value.Trim() == "1"))
+                    .Select(el => el.Elements().FirstOrDefault(c => c.Name.LocalName == "filePath")?.Value ?? "")
+                    .Select(value => value[(value.LastIndexOf(']') + 1)..].Trim().TrimStart('\\', '/'))
+                    .Where(relative => relative.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    .Select(relative => Path.GetFullPath(Path.Combine(folder, relative)))
+                    .FirstOrDefault(File.Exists);
+                if (exe != null)
+                    return exe;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException or ArgumentException)
+        {
+            // Search the folder instead.
+        }
+        return MainExe.Find(folder);
     }
 }

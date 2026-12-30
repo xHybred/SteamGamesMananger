@@ -84,7 +84,7 @@ public class DetectionTests
             File.WriteAllBytes(Path.Combine(dir, "GameHelper.exe"), new byte[9000]);
             File.WriteAllBytes(Path.Combine(dir, "unins000.exe"), new byte[9999]);
             File.WriteAllBytes(Path.Combine(dir, "Crash_Reporter.exe"), new byte[9999]);
-            Assert.Equal("Game.exe", Path.GetFileName(UbisoftScanner.PickMainExe(dir)));
+            Assert.Equal("Game.exe", Path.GetFileName(MainExe.Find(dir)));
         }
         finally
         {
@@ -99,7 +99,7 @@ public class DetectionTests
         try
         {
             File.WriteAllBytes(Path.Combine(dir, "setup.exe"), new byte[1]);
-            Assert.Null(UbisoftScanner.PickMainExe(dir));
+            Assert.Null(MainExe.Find(dir));
         }
         finally
         {
@@ -150,6 +150,44 @@ public class DetectionTests
             var p = Path.Combine(dir, "ue.item");
             File.WriteAllText(p, "{\"DisplayName\":\"UE\",\"AppName\":\"UE\",\"CatalogNamespace\":\"ue\"}");
             Assert.Null(EpicScanner.ParseManifest(p, "x"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MainExeSearchesSubfoldersButNotRedistributables()
+    {
+        var dir = TempDir();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "Binaries", "Win64"));
+            Directory.CreateDirectory(Path.Combine(dir, "_CommonRedist"));
+            File.WriteAllBytes(Path.Combine(dir, "Binaries", "Win64", "Game.exe"), new byte[50]);
+            File.WriteAllBytes(Path.Combine(dir, "_CommonRedist", "vc.exe"), new byte[900]);
+            Assert.Equal("Game.exe", Path.GetFileName(MainExe.Find(dir)));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("\"bIsIncompleteInstall\":true", false)]
+    [InlineData("\"MainGameAppName\":\"Base\"", false)]
+    [InlineData("\"MainGameAppName\":\"Base\",\"AppCategories\":[\"games\",\"addons\",\"addons/launchable\"]", true)]
+    [InlineData("\"MainGameAppName\":\"X\"", true)]
+    public void EpicSkipsPartialInstallsAndAddOns(string fields, bool isGame)
+    {
+        var dir = TempDir();
+        try
+        {
+            var manifest = Path.Combine(dir, "x.item");
+            File.WriteAllText(manifest, "{\"DisplayName\":\"X\",\"AppName\":\"X\",\"InstallLocation\":\"C:\\\\x\"," + fields + "}");
+            Assert.Equal(isGame, EpicScanner.ParseManifest(manifest, "launcher.exe") != null);
         }
         finally
         {

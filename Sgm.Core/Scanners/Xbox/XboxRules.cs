@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace Sgm.Core.Scanners.Xbox;
 
 /// <summary>
-/// Xbox/UWP classification rules: package-family skip prefixes, friendly
-/// display names, and the heuristics that separate games from app/utility packages.
+/// Xbox/UWP classification rules: package-family skip prefixes
+/// and friendly display names.
 /// </summary>
 public static partial class XboxRules
 {
@@ -75,25 +75,6 @@ public static partial class XboxRules
         ["Microsoft.GamingApp"] = "Xbox",
     };
 
-    private static readonly HashSet<string> UtilityExtensions = new(StringComparer.Ordinal)
-    {
-        "appexecutionalias", "appextension", "appextensionhost", "comserver",
-        "fileexplorercontextmenus", "desktopappmigration", "service", "backgroundtasks",
-        "startuptask", "appservice", "fulltrustprocess", "sharetarget",
-    };
-
-    private static readonly string[] SystemNameTokens =
-    {
-        "extension", "dialog", "picker", "webviewhost", "experiencehost", "oobe",
-        "captiveportal", "nvidiacorp.", "xboxgamecallable", "xbox.tcui", "xboxidentity",
-        "accountscontrol", "lockapp", "credential", "bioenrollment", "appcompat",
-        "winappruntime", "appinstaller", "winget", "devkit", "narratorquickstart",
-        "applicationcompatibility",
-        "languageexperiencepack",
-        "asynctextservice", "chxapp", "cloudexperience", "contentdelivery",
-        "startmenu", "shellexperience", "windows.", "microsoftwindows.",
-    };
-
     [GeneratedRegex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")]
     private static partial Regex GuidRegex();
 
@@ -107,46 +88,6 @@ public static partial class XboxRules
         if (string.IsNullOrWhiteSpace(family))
             return true;
         return SystemPrefixes.Any(p => family.StartsWith(p, StringComparison.Ordinal));
-    }
-
-    /// <summary>Frameworks, resource packages, and nameless entries are never playable titles.</summary>
-    public static bool IsCandidatePackage(string name, string family, bool isFramework, bool isResourcePackage)
-        => !isFramework && !isResourcePackage
-           && !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(family);
-
-    /// <summary>
-    /// A package is a game only when its identity is registered by a .GamingRoot install;
-    /// this is the filter that excludes ordinary Microsoft Store apps.
-    /// </summary>
-    public static bool IsRegisteredGame(string name, IReadOnlySet<string> gamingRootIdentities)
-        => name.Length > 0 && gamingRootIdentities.Contains(name);
-
-    public static HashSet<string> ExtensionKinds(string raw)
-    {
-        var kinds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in raw.Split(','))
-        {
-            var t = item.Trim();
-            if (t.Length == 0)
-                continue;
-            var lower = t.ToLowerInvariant();
-            kinds.Add(lower.StartsWith("windows.", StringComparison.Ordinal) ? lower["windows.".Length..] : lower);
-        }
-        return kinds;
-    }
-
-    public static bool IsUtility(string name, string extensions, bool hasManifest)
-    {
-        var lowered = name.ToLowerInvariant();
-        if (SystemNameTokens.Any(tok => lowered.Contains(tok)))
-            return true;
-        if (hasManifest)
-        {
-            var kinds = ExtensionKinds(extensions);
-            if (kinds.Overlaps(UtilityExtensions))
-                return true;
-        }
-        return false;
     }
 
     public static string FriendlyName(string name)

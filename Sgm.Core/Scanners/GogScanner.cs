@@ -3,15 +3,14 @@ using System.IO;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using Microsoft.Win32;
 using Sgm.Core.Models;
 using Sgm.Core.Steam;
 
 namespace Sgm.Core.Scanners;
 
 /// <summary>
-/// GOG Galaxy scanner: registry first, <c>galaxy-2.0.db</c> SQLite fallback,
-/// with cover art from the Galaxy webcache (then the GamePieces URL).
+/// GOG games from the registry, then <c>galaxy-2.0.db</c>, with art from Galaxy's own cache.
+/// Without Galaxy installed, games start from their own executable.
 /// </summary>
 public sealed class GogScanner : IScanner
 {
@@ -38,6 +37,12 @@ public sealed class GogScanner : IScanner
             if (File.Exists(cand))
                 return cand;
         }
+        if (OperatingSystem.IsWindows())
+        {
+            var dir = RegistryReader.Value(@"SOFTWARE\GOG.com\GalaxyClient\paths", "client");
+            if (dir.Length > 0)
+                return Path.Combine(dir, "GalaxyClient.exe");
+        }
         return Path.Combine(pf86, "GOG Galaxy", "GalaxyClient.exe");
     }
 
@@ -49,49 +54,18 @@ public sealed class GogScanner : IScanner
         return Path.Combine(baseDir, "GOG.com", "Galaxy", "storage", "galaxy-2.0.db");
     }
 
-    [SupportedOSPlatform("windows")]
-    private static List<(string Id, string Name, string Path)> ScanRegistry()
-    {
-        var rows = new List<(string, string, string)>();
-        foreach (var sub in new[] { @"SOFTWARE\WOW6432Node\GOG.com\Games", @"SOFTWARE\GOG.com\Games" })
-        {
-            try
-            {
-                using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32);
-                using var key = baseKey.OpenSubKey(sub);
-                if (key == null)
-                    continue;
+    private sealed record Install(string Id, string Name, string Folder, string Exe = "", string Arguments = "", string WorkingDir = "");
 
-                foreach (var name in key.GetSubKeyNames())
-                {
-                    try
-                    {
-                        using var game = key.OpenSubKey(name);
-                        if (game == null)
-                            continue;
-                        var id = game.GetValue("gameID")?.ToString() ?? name;
-                        var gname = game.GetValue("gameName")?.ToString() ?? name;
-                        var path = game.GetValue("path")?.ToString() ?? "";
-                        var depends = game.GetValue("dependsOn")?.ToString() ?? "";
-                        if (!string.IsNullOrWhiteSpace(depends))
-                            continue; // DLC / add-on
-                        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
-                            continue; // stale registry entry
-                        rows.Add((id, gname, path));
-                    }
-                    catch
-                    {
-                        // skip unreadable subkey
-                    }
-                }
-            }
-            catch
-            {
-                // missing hive/subkey
-            }
-        }
-        return rows;
-    }
+    [SupportedOSPlatform("windows")]
+    private static List<Install> ScanRegistry()
+        => RegistryReader.Values(@"SOFTWARE\GOG.com\Games",
+                "gameID", "gameName", "path", "dependsOn", "exe", "launchParam", "workingDir")
+            .Where(row => string.IsNullOrWhiteSpace(row["dependsOn"])) // DLC names its base game here
+            .Select(row => new Install(
+                row["gameID"].Length > 0 ? row["gameID"] : row["_key"],
+                row["gameName"].Trim(), row["path"].Trim(), row["exe"].Trim(), row["launchParam"].Trim(), row["workingDir"].Trim()))
+            .Where(i => i.Folder.Length > 0 && Directory.Exists(i.Folder))
+            .ToList();
 
     private static string CopyDbToTemp(string db)
     {
@@ -123,214 +97,209 @@ public sealed class GogScanner : IScanner
         return con;
     }
 
-    private static List<(string Id, string Title)> ScanSqlite(string db)
+    /// <summary>
+    /// Runs <paramref name="read"/> on the database, or on a copy when Galaxy holds a lock on it.
+    /// </summary>
+    private static T ReadDb<T>(string db, T fallback, Func<SqliteConnection, T> read)
     {
-        var rows = new List<(string, string)>();
         if (!File.Exists(db))
-            return rows;
-
-        var readDb = CopyDbToTemp(db);
+            return fallback;
         try
         {
-            using var con = OpenReadOnly(readDb);
-            using var check = con.CreateCommand();
-            check.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='LibraryReleases'";
-            if (check.ExecuteScalar() == null)
-                return rows;
-
-            using var cmd = con.CreateCommand();
-            cmd.CommandText = "SELECT releaseKey, title FROM LibraryReleases";
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                var title = (reader.IsDBNull(1) ? "" : reader.GetString(1)).Trim();
-                if (title.Length == 0)
-                    continue;
-                var key = reader.IsDBNull(0) ? "" : reader.GetString(0);
-                var id = key.Contains('_') ? key[(key.IndexOf('_') + 1)..] : key;
-                rows.Add((id, title));
-            }
+            using var con = OpenReadOnly(db);
+            return read(con);
         }
         catch (SqliteException)
         {
-            // Unreadable / locked DB.
+            // Locked or needs recovery.
+        }
+
+        var copy = CopyDbToTemp(db);
+        try
+        {
+            using var con = OpenReadOnly(copy);
+            return read(con);
+        }
+        catch (SqliteException)
+        {
+            return fallback;
         }
         finally
         {
-            if (readDb != db)
-                try { File.Delete(readDb); } catch { }
+            if (copy != db)
+                try { File.Delete(copy); } catch (IOException) { }
         }
+    }
 
+    private static HashSet<string> Tables(SqliteConnection con)
+    {
+        var tables = new HashSet<string>(StringComparer.Ordinal);
+        using var cmd = con.CreateCommand();
+        cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table'";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            tables.Add(reader.GetString(0));
+        return tables;
+    }
+
+    /// <summary>Installed games Galaxy knows about, for installs without a registry entry.</summary>
+    private static List<Install> InstalledProducts(SqliteConnection con)
+    {
+        var rows = new List<Install>();
+        var tables = Tables(con);
+        if (!tables.Contains("InstalledBaseProducts"))
+            return rows;
+
+        var titles = tables.Contains("GamePieces") && tables.Contains("GamePieceTypes")
+            ? GamePieces(con, "originalTitle", "title")
+            : new Dictionary<string, string>();
+        using var cmd = con.CreateCommand();
+        cmd.CommandText = "SELECT productId, installationPath FROM InstalledBaseProducts";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var id = reader.GetValue(0).ToString() ?? "";
+            var folder = reader.IsDBNull(1) ? "" : reader.GetString(1).Trim();
+            if (folder.Length > 0 && Directory.Exists(folder))
+                rows.Add(new Install(id, titles.GetValueOrDefault(id, Path.GetFileName(folder.TrimEnd('\\', '/'))), folder));
+        }
         return rows;
     }
 
-    /// <summary>Vertical covers per game id from the Galaxy webcache (then GamePieces URL).</summary>
-    public static Dictionary<string, Dictionary<string, string>> GalaxyArt(string db)
+    private static Dictionary<string, string> GamePieces(SqliteConnection con, string type, string property)
     {
-        var art = new Dictionary<string, Dictionary<string, string>>();
-        if (!File.Exists(db))
-            return art;
+        var values = new Dictionary<string, string>();
+        using var cmd = con.CreateCommand();
+        cmd.CommandText = "SELECT p.releaseKey, p.value FROM GamePieces p JOIN GamePieceTypes t ON t.id = p.gamePieceTypeId "
+                          + "WHERE t.type = $type AND p.releaseKey LIKE 'gog\\_%' ESCAPE '\\'";
+        cmd.Parameters.AddWithValue("$type", type);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            if (!reader.IsDBNull(1) && JsonValue(reader.GetString(1), property) is { Length: > 0 } value)
+                values.TryAdd(GameId(reader.GetString(0)), value);
+        return values;
+    }
 
-        var readDb = CopyDbToTemp(db);
-        SqliteConnection con;
+    private static string JsonValue(string json, string property)
+    {
         try
         {
-            con = OpenReadOnly(readDb);
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && doc.RootElement.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.String
+                ? el.GetString()!.Trim()
+                : "";
         }
-        catch (SqliteException)
+        catch (JsonException)
         {
-            if (readDb != db)
-                try { File.Delete(readDb); } catch { }
-            return art;
+            return "";
+        }
+    }
+
+    /// <summary>"gog_1207658924" -> "1207658924".</summary>
+    private static string GameId(string releaseKey) => releaseKey[(releaseKey.IndexOf('_') + 1)..];
+
+    private static readonly (string Property, string Kind)[] ImageKinds =
+    {
+        ("verticalCover", "grids"), ("background", "heroes"), ("squareIcon", "squares"),
+    };
+
+    /// <summary>Artwork per game id: the cached cover from the Galaxy webcache, then the image URLs.</summary>
+    public static Dictionary<string, Dictionary<string, string>> GalaxyArt(string db)
+        => ReadDb(db, new Dictionary<string, Dictionary<string, string>>(), con => ReadArt(con, db));
+
+    private static Dictionary<string, Dictionary<string, string>> ReadArt(SqliteConnection con, string db)
+    {
+        var art = new Dictionary<string, Dictionary<string, string>>();
+        var tables = Tables(con);
+
+        void Add(string releaseKey, string kind, string source)
+        {
+            var id = GameId(releaseKey);
+            if (!art.TryGetValue(id, out var kinds))
+                art[id] = kinds = new Dictionary<string, string>();
+            kinds.TryAdd(kind, source);
         }
 
-        using (con)
+        if (tables.Contains("WebCache") && tables.Contains("WebCacheResources") && tables.Contains("WebCacheResourceTypes"))
         {
-            try
+            var webcache = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(db)!)!, "webcache");
+            using var cmd = con.CreateCommand();
+            cmd.CommandText = "SELECT w.releaseKey, w.userId, r.filename FROM WebCache w "
+                              + "JOIN WebCacheResources r ON r.webCacheId = w.id "
+                              + "JOIN WebCacheResourceTypes t ON t.id = r.webCacheResourceTypeId "
+                              + "WHERE t.type = 'verticalCover'";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                var tables = new HashSet<string>(StringComparer.Ordinal);
-                using (var tcmd = con.CreateCommand())
-                {
-                    tcmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table'";
-                    using var reader = tcmd.ExecuteReader();
-                    while (reader.Read())
-                        tables.Add(reader.GetString(0));
-                }
-
-                if (tables.Contains("WebCache") && tables.Contains("WebCacheResources") && tables.Contains("WebCacheResourceTypes"))
-                {
-                    long vtype = 3;
-                    using (var tcmd = con.CreateCommand())
-                    {
-                        tcmd.CommandText = "SELECT id FROM WebCacheResourceTypes WHERE type='verticalCover'";
-                        if (tcmd.ExecuteScalar() is long id)
-                            vtype = id;
-                    }
-
-                    var webcache = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(db)!)!, "webcache");
-                    using var cmd = con.CreateCommand();
-                    cmd.CommandText = "SELECT w.releaseKey, w.userId, r.filename FROM WebCache w " +
-                                      "JOIN WebCacheResources r ON r.webCacheId = w.id " +
-                                      "WHERE r.webCacheResourceTypeId = $t";
-                    cmd.Parameters.AddWithValue("$t", vtype);
-                    using var reader = cmd.ExecuteReader();
-                    while (reader.Read())
-                    {
-                        var key = reader.GetString(0);
-                        var userId = reader.GetValue(1).ToString() ?? "";
-                        var filename = reader.GetString(2);
-                        var id = key.Contains('_') ? key[(key.IndexOf('_') + 1)..] : key;
-                        var path = Path.Combine(webcache, userId, "gog", id, filename);
-                        if (File.Exists(path))
-                        {
-                            if (!art.TryGetValue(id, out var dict))
-                            {
-                                dict = new Dictionary<string, string>();
-                                art[id] = dict;
-                            }
-                            dict.TryAdd("grids", path);
-                        }
-                    }
-                }
-
-                if (tables.Contains("GamePieces"))
-                {
-                    long ptype = 378;
-                    if (tables.Contains("GamePieceTypes"))
-                    {
-                        using var tcmd = con.CreateCommand();
-                        tcmd.CommandText = "SELECT id FROM GamePieceTypes WHERE type='originalImages'";
-                        if (tcmd.ExecuteScalar() is long id)
-                            ptype = id;
-                    }
-
-                    using var cmd = con.CreateCommand();
-                    cmd.CommandText = "SELECT releaseKey, value FROM GamePieces WHERE gamePieceTypeId = $t";
-                    cmd.Parameters.AddWithValue("$t", ptype);
-                    using var reader = cmd.ExecuteReader();
-                    while (reader.Read())
-                    {
-                        var key = reader.GetString(0);
-                        var value = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                        string url;
-                        try
-                        {
-                            using var doc = JsonDocument.Parse(value);
-                            url = doc.RootElement.TryGetProperty("verticalCover", out var el) ? el.GetString() ?? "" : "";
-                        }
-                        catch (JsonException)
-                        {
-                            continue;
-                        }
-                        if (url.StartsWith("http", StringComparison.Ordinal))
-                        {
-                            var id = key.Contains('_') ? key[(key.IndexOf('_') + 1)..] : key;
-                            art.TryAdd(id, new Dictionary<string, string>());
-                            art[id].TryAdd("grids", url);
-                        }
-                    }
-                }
-            }
-            catch (SqliteException)
-            {
-                // Partial art is fine.
+                var key = reader.GetString(0);
+                var path = Path.Combine(webcache, reader.GetValue(1).ToString() ?? "", "gog", GameId(key), reader.GetString(2));
+                if (File.Exists(path))
+                    Add(key, "grids", path);
             }
         }
 
-        if (readDb != db)
-            try { File.Delete(readDb); } catch { }
+        if (tables.Contains("GamePieces") && tables.Contains("GamePieceTypes"))
+        {
+            using var cmd = con.CreateCommand();
+            cmd.CommandText = "SELECT p.releaseKey, p.value FROM GamePieces p "
+                              + "JOIN GamePieceTypes t ON t.id = p.gamePieceTypeId WHERE t.type = 'originalImages'";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (reader.IsDBNull(1))
+                    continue;
+                var json = reader.GetString(1);
+                foreach (var (property, kind) in ImageKinds)
+                    if (JsonValue(json, property) is { } url && url.StartsWith("http", StringComparison.Ordinal))
+                        Add(reader.GetString(0), kind, url);
+            }
+        }
 
         return art;
     }
 
     public IReadOnlyList<GameInfo> Scan()
     {
-        var client = GalaxyClient(_client);
+        if (!OperatingSystem.IsWindows())
+            return Array.Empty<GameInfo>();
+
         var db = DbPath(_db);
+        var installs = ScanRegistry()
+            .Concat(ReadDb(db, new List<Install>(), InstalledProducts))
+            .DistinctBy(i => i.Id)
+            .ToList();
+        if (installs.Count == 0)
+            return Array.Empty<GameInfo>();
+
+        var client = GalaxyClient(_client);
+        var hasClient = File.Exists(client);
         var art = GalaxyArt(db);
         var result = new List<GameInfo>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var (id, gname, gpath) in ScanRegistry())
+        foreach (var install in installs)
         {
-            if (id.Length == 0 || !seen.Add(id))
+            var exe = install.Exe.Length > 0 && File.Exists(install.Exe) ? install.Exe : MainExe.Find(install.Folder) ?? "";
+            if (!hasClient && exe.Length == 0)
                 continue;
-            var g = new GameInfo
+
+            var game = new GameInfo
             {
-                Name = gname.Trim().Length > 0 ? gname.Trim() : $"GOG {id}",
-                Exe = client,
-                StartDir = gpath.Trim(),
-                LaunchOptions = $"/command=runGame /gameId={id} /path=\"{gpath.Trim()}\"",
+                Name = install.Name.Length > 0 ? install.Name : $"GOG {install.Id}",
+                Exe = hasClient ? client : exe,
+                StartDir = hasClient || install.WorkingDir.Length == 0 ? install.Folder : install.WorkingDir,
+                LaunchOptions = hasClient
+                    ? $"/command=runGame /gameId={install.Id} /path=\"{install.Folder}\""
+                    : install.Arguments,
                 Source = GameSource.Gog,
-                SourceId = id,
+                SourceId = install.Id,
+                IconExe = exe,
                 Tags = { "GOG" },
             };
-            if (art.TryGetValue(id, out var a))
-                foreach (var (k, v) in a)
-                    g.ArtUrls[k] = v;
-            result.Add(g);
+            if (art.TryGetValue(install.Id, out var images))
+                foreach (var (kind, source) in images)
+                    game.ArtUrls[kind] = source;
+            result.Add(game);
         }
-
-        foreach (var (id, title) in ScanSqlite(db))
-        {
-            if (!seen.Add(id))
-                continue;
-            var g = new GameInfo
-            {
-                Name = title,
-                Exe = client,
-                StartDir = Path.GetDirectoryName(client) ?? "",
-                LaunchOptions = $"/command=runGame /gameId={id}",
-                Source = GameSource.Gog,
-                SourceId = id,
-                Tags = { "GOG" },
-            };
-            if (art.TryGetValue(id, out var a))
-                foreach (var (k, v) in a)
-                    g.ArtUrls[k] = v;
-            result.Add(g);
-        }
-
         return result;
     }
 }

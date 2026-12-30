@@ -28,11 +28,11 @@ public class GamingRootTests
                 "<ShellVisuals DefaultDisplayName=\"Some Game\" Square480x480Logo=\"Logo.png\" />" +
                 "</Game>");
 
-            var parsed = GamingRoot.ParseGameConfig(Path.Combine(content, "MicrosoftGame.config"));
-            Assert.NotNull(parsed);
-            Assert.Equal("Some Game", parsed!.Value.Name);
-            Assert.EndsWith("Game.exe", parsed.Value.Exe);
-            Assert.Equal("pub.somegame", GamingRoot.IdentityName(Path.Combine(content, "MicrosoftGame.config")).ToLowerInvariant());
+            var config = GamingRoot.ReadConfig(Path.Combine(content, "MicrosoftGame.config"));
+            Assert.NotNull(config);
+            Assert.Equal("Some Game", config!.DisplayName);
+            Assert.EndsWith("Game.exe", config.Exe);
+            Assert.Equal("Pub.SomeGame", config.Identity);
         }
         finally
         {
@@ -50,7 +50,7 @@ public class GamingRootTests
             Directory.CreateDirectory(content);
             File.WriteAllText(Path.Combine(content, "MicrosoftGame.config"),
                 "<Game><Executable Name=\"Missing.exe\" /></Game>");
-            Assert.Null(GamingRoot.ParseGameConfig(Path.Combine(content, "MicrosoftGame.config")));
+            Assert.Equal("", GamingRoot.ReadConfig(Path.Combine(content, "MicrosoftGame.config"))!.Exe);
         }
         finally
         {
@@ -71,7 +71,7 @@ public class GamingRootTests
             File.WriteAllText(Path.Combine(content, "MicrosoftGame.config"),
                 "<Game><ShellVisuals Square480x480Logo=\"logo.png\" SplashScreenImage=\"splash.png\" /></Game>");
 
-            var art = GamingRoot.ConfigArt(Path.Combine(content, "MicrosoftGame.config"));
+            var art = GamingRoot.ReadConfig(Path.Combine(content, "MicrosoftGame.config"))!.Art;
             Assert.True(art.ContainsKey("squares"));
             Assert.EndsWith("logo.png", art["squares"]);
         }
@@ -112,7 +112,7 @@ public class GamingRootTests
     }
 
     [Fact]
-    public void InstalledIdentitiesIgnoreMissingExecutableAndArt()
+    public void ScanSkipsGamesWithoutAnExecutable()
     {
         var root = TempDir();
         try
@@ -126,11 +126,6 @@ public class GamingRootTests
             GamingRoot.TargetProvider = () => new List<string> { root };
             try
             {
-                var identities = GamingRoot.InstalledIdentities();
-                Assert.Single(identities);
-                Assert.Contains("pub.game", identities, StringComparer.OrdinalIgnoreCase);
-
-                // The exe-based listing still rejects this install; only the identity registry keeps it.
                 Assert.Empty(GamingRoot.ScanGamingRoots());
             }
             finally
@@ -142,5 +137,16 @@ public class GamingRootTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void MarkerListsEveryFolder()
+    {
+        var data = "RGBX"u8.ToArray()
+            .Concat(new byte[] { 2, 0, 0, 0 })
+            .Concat(System.Text.Encoding.Unicode.GetBytes("XboxGames\0Spiele\\Größer\0"))
+            .ToArray();
+        Assert.Equal(new[] { "XboxGames", @"Spiele\Größer" }, GamingRoot.ParseMarker(data));
+        Assert.Empty(GamingRoot.ParseMarker("nope"u8.ToArray()));
     }
 }

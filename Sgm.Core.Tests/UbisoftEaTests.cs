@@ -46,8 +46,8 @@ public class UbisoftEaTests
     public void EaArtMatchesExactTitle()
     {
         var art = EaScanner.Art("2006 FIFA World CupT");
-        Assert.True(art.ContainsKey("grids"));
-        Assert.StartsWith("https://", art["grids"]);
+        Assert.True(art.ContainsKey("squares")); // the catalog only has 1:1 pack art for it
+        Assert.StartsWith("https://", art["squares"]);
     }
 
     [Fact]
@@ -58,6 +58,10 @@ public class UbisoftEaTests
     public void EaArtToleratesCaseAndPunctuation()
     {
         var art = EaScanner.Art("2006 fifa world cupt");
-        Assert.True(art.ContainsKey("grids"));
+        Assert.True(art.ContainsKey("squares"));
     }
+
+    [Fact]
+    public void EaArtRejectsAnotherYearOfTheSameSeries()
+        => Assert.Empty(EaScanner.Art("1887 FIFA World CupT"));
 }
