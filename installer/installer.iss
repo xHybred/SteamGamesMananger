@@ -8,7 +8,7 @@
 ;   iscc installer\installer.iss
 
 #define AppName "Steam Games Manager"
-#define AppVersion "1.3.0"
+#define AppVersion "1.3.1"
 #define AppExe "SteamGamesManager.exe"
 
 ; Override with iscc /DSourceDir=..\publish\app to package a different publish folder.
@@ -69,6 +69,22 @@ begin
       Result := True;
       Exit;
     end;
+  end;
+end;
+
+function SetWindowLong(Wnd: HWND; Index, NewLong: Integer): Integer;
+  external 'SetWindowLongW@user32.dll stdcall';
+function SetLayeredWindowAttributes(Wnd: HWND; Key: Cardinal; Alpha: Byte; Flags: Cardinal): BOOL;
+  external 'SetLayeredWindowAttributes@user32.dll stdcall';
+
+{ Versions up to 1.3.0 update with /SILENT, which shows a progress window. }
+procedure InitializeWizard;
+begin
+  if RelaunchAfterUpdate then
+  begin
+    { WS_EX_LAYERED, WS_EX_TOOLWINDOW and WS_EX_NOACTIVATE, fully transparent. }
+    SetWindowLong(WizardForm.Handle, -20, $08080080);
+    SetLayeredWindowAttributes(WizardForm.Handle, 0, 0, 2);
   end;
 end;
 

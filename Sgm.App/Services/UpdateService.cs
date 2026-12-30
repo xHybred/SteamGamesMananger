@@ -159,7 +159,7 @@ public sealed class UpdateService
             UseShellExecute = true,
             WorkingDirectory = directory,
             Arguments =
-                $"/SP- /SILENT /NOCANCEL /NORESTART " +
+                $"/SP- /VERYSILENT /NORESTART " +
                 $"/CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTARTAPPLICATIONS " +
                 $"/RELAUNCH /LOG=\"{logPath}\"",
         };
