@@ -78,6 +78,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
+  Entry: TFindRec;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
@@ -87,7 +88,19 @@ begin
       DataDir := ExpandConstant('{userappdata}\SteamGamesManager');
       DelTree(DataDir, True, True, True);
       DataDir := ExpandConstant('{localappdata}\SteamGamesManager');
-      DelTree(DataDir, True, True, True);
+      { Battle.net shortcuts in Steam run this file. }
+      if FindFirst(DataDir + '\*', Entry) then
+      begin
+        try
+          repeat
+            if (Entry.Name <> '.') and (Entry.Name <> '..') and (CompareText(Entry.Name, 'SgmLaunch.exe') <> 0) then
+              DelTree(DataDir + '\' + Entry.Name, True, True, True);
+          until not FindNext(Entry);
+        finally
+          FindClose(Entry);
+        end;
+      end;
+      RemoveDir(DataDir);
     end;
   end;
 end;

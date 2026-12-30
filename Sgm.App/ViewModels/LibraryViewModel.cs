@@ -89,8 +89,11 @@ public sealed partial class LibraryViewModel : ObservableObject
 
         foreach (var entry in _shell.Settings.Hidden)
         {
-            if (entry.Length == 3)
-                _hidden.Add(new GameKey(entry[0], entry[1], entry[2]));
+            if (entry.Length != 3)
+                continue;
+            // Games hidden before SgmLaunch.exe existed were saved with the Battle.net client's path.
+            var exe = entry[0] == GameSource.BattleNet ? GameLauncher.ExePath : entry[2];
+            _hidden.Add(new GameKey(entry[0], entry[1], exe));
         }
 
         IsListView = _shell.Settings.View != "grid";

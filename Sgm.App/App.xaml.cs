@@ -5,6 +5,7 @@ using Sgm.App.ViewModels;
 using Sgm.App.Views;
 using Sgm.Core.Configuration;
 using Sgm.Core.Logging;
+using Sgm.Core.Steam;
 using Wpf.Ui;
 using ThemeService = Sgm.App.Services.ThemeService;
 
@@ -57,6 +58,7 @@ public partial class App : Application
         var viewModel = _services.GetRequiredService<MainViewModel>();
         _ = viewModel.InitializeAsync();
         _ = viewModel.CheckForUpdatesOnLaunchAsync();
+        _ = Task.Run(GameLauncher.Update);
 
         DispatcherUnhandledException += (_, args) =>
         {

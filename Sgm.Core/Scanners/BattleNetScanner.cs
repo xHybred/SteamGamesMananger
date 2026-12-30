@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 using Sgm.Core.Models;
+using Sgm.Core.Steam;
 
 namespace Sgm.Core.Scanners;
 
@@ -17,19 +18,8 @@ public static class BattleNetScanner
     private const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net";
     private const string HostedCover = "https://dlss-swapper-downloads.beeradmoore.com/images/covers/battlenet/{0}.webp";
 
-    /// <summary>
-    /// One Battle.net product. <see cref="LauncherId"/> is the code accepted by
-    /// <c>Battle.net.exe --exec="launch &lt;code&gt;"</c> and is empty when no code is
-    /// documented; <see cref="ProductCode"/> feeds <c>battlenet://game/&lt;code&gt;</c>.
-    /// </summary>
     public sealed record KnownGame(string Title, string ProductCode, string LauncherId);
 
-    /// <summary>
-    /// Installed Battle.net products keyed by product UID. Launch codes come from
-    /// ShizCalev/Battlenet-Launcher, jayclassless/SteamBattleNetLauncher, dafzor/bnetlauncher
-    /// (<c>gamesdb.ini</c>), Lutris' Battle.net definitions, and DLSS Swapper's Battle.net table.
-    /// Products whose sources disagree (World of Warcraft Classic) fall back to the game page.
-    /// </summary>
     public static readonly Dictionary<string, KnownGame> KnownGames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["rtro"] = new("Blizzard Arcade Collection", "rtro", "rtro"),
@@ -63,9 +53,17 @@ public static class BattleNetScanner
         ["ark"] = new("The Outer Worlds 2", "ark", "ARK"),
         ["nina"] = new("Call of Duty: Modern Warfare II", "nina", "NINA"),
         ["wow"] = new("World of Warcraft", "wow", "WoW"),
-        // Sources disagree (WoWC / wow_classic / WoW_wow_classic), so open the game page instead.
+        // WoWC is one id for every Classic version, so only the UID says which one to start.
         ["wow_classic"] = new("World of Warcraft Classic", "wow_classic", ""),
-        ["wow_classic_era"] = new("World of Warcraft Classic Era", "wow_classic_era", "wow_classic_era"),
+        ["wow_classic_era"] = new("World of Warcraft Classic Era", "wow_classic_era", ""),
+        ["wow_classic_anniversary"] = new("World of Warcraft Classic Anniversary", "wow_classic_anniversary", ""),
+        ["wow_classic_titan"] = new("World of Warcraft Classic Titan Reforged", "wow_classic_titan", ""),
+        ["wowf"] = new("World of Warcraft: Forever", "wowf", ""),
+        ["anbs"] = new("Diablo Immortal", "anbs", "ANBS"),
+        ["gryphon"] = new("Warcraft Rumble", "gryphon", "GRY"),
+        ["btlr"] = new("Call of Duty: Black Ops 6", "btlr", "BTLR"),
+        ["lyra"] = new("The Witcher 3: Wild Hunt \u2013 Remastered", "lyra", "LYRA"),
+        ["malb"] = new("Cyberpunk 2077", "malb", "MALB"),
     };
 
     private static readonly string[] IgnoredPrefixes =
@@ -76,7 +74,7 @@ public static class BattleNetScanner
     /// <summary>WoW branches that are shippable products; every other <c>wow*</c> UID is PTR/beta.</summary>
     private static readonly HashSet<string> WorldOfWarcraftUids = new(StringComparer.OrdinalIgnoreCase)
     {
-        "wow", "wow_classic", "wow_classic_era",
+        "wow", "wow_classic", "wow_classic_era", "wow_classic_anniversary", "wow_classic_titan", "wowf",
     };
 
     public static bool IsIgnoredUid(string uid)
@@ -88,20 +86,16 @@ public static class BattleNetScanner
         return false;
     }
 
-    /// <summary>
-    /// Builds the client arguments for an installed product: a documented launch code starts the
-    /// game, a product code opens the game's Battle.net page, and neither launches the client.
-    /// </summary>
-    public static string LaunchOptionsFor(string uid, string productCode)
-    {
-        KnownGames.TryGetValue(uid, out var known);
-        if (known is { LauncherId.Length: > 0 })
-            return $"--exec=\"launch {known.LauncherId}\"";
+    public static string LaunchOptionsFor(string uid)
+        => $"battlenet {uid} {KnownGames.GetValueOrDefault(uid)?.LauncherId}".TrimEnd();
 
-        var code = productCode.Trim();
-        if (code.Length == 0)
-            code = known?.ProductCode ?? "";
-        return code.Length > 0 ? $"--uri=\"battlenet://game/{code}\"" : "";
+    public static IEnumerable<string> FormerLaunchOptionsFor(string uid, string productCode)
+    {
+        var known = KnownGames.GetValueOrDefault(uid);
+        foreach (var id in new[] { known?.LauncherId, uid }.Where(id => !string.IsNullOrEmpty(id)))
+            yield return $"--exec=\"launch {id}\"";
+        foreach (var code in new[] { productCode.Trim(), known?.ProductCode }.Where(code => !string.IsNullOrEmpty(code)))
+            yield return $"--uri=\"battlenet://game/{code}\"";
     }
 
     private static ulong ReadVarint(byte[] buf, ref int pos)
@@ -328,14 +322,16 @@ public static class BattleNetScanner
             var g = new GameInfo
             {
                 Name = title!,
-                Exe = client,
+                Exe = GameLauncher.ExePath,
+                FormerExe = client,
                 StartDir = folder,
-                LaunchOptions = LaunchOptionsFor(info.Value.Uid, productCode),
+                LaunchOptions = LaunchOptionsFor(info.Value.Uid),
                 Source = GameSource.BattleNet,
                 SourceId = info.Value.Uid,
                 IconExe = MainExe.Find(folder) ?? "",
                 Tags = { "Battle.net" },
             };
+            g.FormerLaunchOptions.AddRange(FormerLaunchOptionsFor(info.Value.Uid, productCode));
             g.ArtUrls["grids"] = cover;
             result.Add(g);
         }

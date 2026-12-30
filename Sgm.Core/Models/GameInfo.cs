@@ -14,6 +14,11 @@ public sealed class GameInfo
     public string LaunchOptions { get; set; } = "";
     public string Icon { get; set; } = "";
 
+    /// <summary>Shortcuts made before SgmLaunch.exe existed point here and have to be found again.</summary>
+    public string FormerExe { get; set; } = "";
+
+    public List<string> FormerLaunchOptions { get; } = new();
+
     /// <summary>epic | gog | xbox | ubisoft | ea | battlenet | desktop</summary>
     public string Source { get; set; } = "unknown";
 

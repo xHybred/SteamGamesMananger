@@ -17,7 +17,7 @@ public sealed class HelpViewModel
         new(SymbolRegular.EyeOff24, "Bring back a hidden game",
             "Ctrl+Z undoes the last one you hid. Unhide all in Settings brings back every game."),
         new(SymbolRegular.Games24, "Battle.net games",
-            "They need the Battle.net app installed. Some open their page there and you press Play yourself."),
+            "They start through the Battle.net app. Turn on Keep me logged in there so games open right away."),
         new(SymbolRegular.History24, "Undo changes to your shortcuts",
             "Every change saves a backup next to shortcuts.vdf."),
         new(SymbolRegular.DocumentText24, "Log file", AppPaths.DataFile("SteamGamesManager.log")),

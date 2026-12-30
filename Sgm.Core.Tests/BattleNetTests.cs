@@ -1,5 +1,9 @@
 using System.Text;
+using Sgm.Core.Models;
 using Sgm.Core.Scanners;
+using Sgm.Core.Steam;
+using Sgm.Core.Vdf;
+using Sgm.Launch;
 
 namespace Sgm.Core.Tests;
 
@@ -86,37 +90,91 @@ public class BattleNetTests
     public void ShippableUidsAreNotIgnored(string uid)
         => Assert.False(BattleNetScanner.IsIgnoredUid(uid));
 
-    [Fact]
-    public void KnownGamesTableHasCoreTitles()
+    [Theory]
+    [InlineData("fenris", "battlenet fenris Fen")]
+    [InlineData("wow_classic_era", "battlenet wow_classic_era")]
+    [InlineData("brand_new", "battlenet brand_new")]
+    public void EveryGameIsLaunchedByItsUid(string uid, string options)
+        => Assert.Equal(options, BattleNetScanner.LaunchOptionsFor(uid));
+
+    [Theory]
+    [InlineData("Diablo IV", @"C:\bnet\Battle.net.exe", "--exec=\"launch Fen\"")]
+    [InlineData("My Diablo", @"C:\bnet\Battle.net.exe", "--exec=\"launch Fen\"")]
+    [InlineData("Diablo IV", @"D:\old\Battle.net.exe", "--uri=\"battlenet://game/fenris\"")]
+    public void OldBattleNetShortcutIsReplacedInPlace(string oldName, string oldExe, string oldOptions)
     {
-        Assert.Equal("Diablo IV", BattleNetScanner.KnownGames["fenris"].Title);
-        Assert.Equal("fenris", BattleNetScanner.KnownGames["fenris"].ProductCode);
-        Assert.Equal("rtro", BattleNetScanner.KnownGames["rtro"].LauncherId);
-        Assert.Equal("WoW", BattleNetScanner.KnownGames["wow"].LauncherId);
+        var data = ShortcutStore.Empty();
+        ShortcutStore.MergeGames(data, new[] { new GameInfo { Name = oldName, Exe = oldExe, LaunchOptions = oldOptions } }, overwrite: false);
+        var id = ShortcutStore.AppIdOf(ShortcutStore.Entries(data).Single());
+
+        var game = new GameInfo { Name = "Diablo IV", Exe = @"C:\sgm\SgmLaunch.exe", FormerExe = @"C:\bnet\Battle.net.exe", LaunchOptions = "battlenet fenris Fen" };
+        game.FormerLaunchOptions.AddRange(BattleNetScanner.FormerLaunchOptionsFor("fenris", "fenris"));
+        Assert.Null(new ShortcutIndex(data).Find(game));
+        var stats = ShortcutStore.MergeGames(data, new[] { game }, overwrite: false);
+
+        var entry = ShortcutStore.Entries(data).Single();
+        Assert.Equal((0, 1), (stats.Added, stats.Updated));
+        Assert.Equal("battlenet fenris Fen", entry["LaunchOptions"]);
+        Assert.Equal(id, ShortcutStore.AppIdOf(entry));
+        Assert.Same(entry, new ShortcutIndex(data).Find(game));
     }
 
     [Fact]
-    public void ConflictingLaunchCodesFallBackToGamePage()
+    public void ShortcutsToOtherBattleNetGamesAreLeftAlone()
     {
-        Assert.Equal("", BattleNetScanner.KnownGames["wow_classic"].LauncherId);
-        Assert.Equal("--uri=\"battlenet://game/wow_classic\"", BattleNetScanner.LaunchOptionsFor("wow_classic", "wow_classic"));
+        var data = ShortcutStore.Empty();
+        ShortcutStore.MergeGames(data, new[]
+        {
+            new GameInfo { Name = "Battle.net", Exe = @"C:\bnet\Battle.net.exe" },
+            new GameInfo { Name = "Hearthstone", Exe = @"C:\bnet\Battle.net.exe", LaunchOptions = "--exec=\"launch WTCG\"" },
+        }, overwrite: false);
+
+        var game = new GameInfo { Name = "Diablo IV", Exe = @"C:\sgm\SgmLaunch.exe", FormerExe = @"C:\bnet\Battle.net.exe", LaunchOptions = "battlenet fenris Fen" };
+        game.FormerLaunchOptions.AddRange(BattleNetScanner.FormerLaunchOptionsFor("fenris", "fenris"));
+
+        Assert.Equal(1, ShortcutStore.MergeGames(data, new[] { game }, overwrite: false).Added);
     }
 
     [Fact]
-    public void DocumentedLaunchCodeUsesExec()
-        => Assert.Equal("--exec=\"launch Fen\"", BattleNetScanner.LaunchOptionsFor("fenris", "fenris"));
+    public void LauncherIsBuiltIntoTheAppAndReplacesAnOldCopy()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"sgm-launch-{Guid.NewGuid():N}.exe");
+        try
+        {
+            File.WriteAllText(path, "old");
+            GameLauncher.Install(path);
+            Assert.Equal("MZ"u8.ToArray(), File.ReadAllBytes(path)[..2]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private const string SignedIn = """
+        I 05:43:49 [Main] {Main} Opening IPC shared memory. queueName=User:me:Battle.net IPC ShMem mode=server
+        I 05:43:55 [BNLogin] {Main} Logged into Battle.net successfully. |bnet=1:0:0
+        I 05:43:56 [GameController] {Main} GameController initialization complete
+        """;
 
     [Fact]
-    public void DocumentedLaunchCodeWinsOverProductCode()
-        => Assert.Equal("--exec=\"launch WoW\"", BattleNetScanner.LaunchOptionsFor("wow", "wow"));
+    public void ClientIsReadyOnlyAfterSignIn()
+    {
+        var lines = SignedIn.Split('\n');
+        Assert.True(BattleNetLog.IsMainClient(SignedIn));
+        Assert.False(BattleNetLog.IsMainClient("IPC ShMem mode=client"));
+        Assert.False(BattleNetLog.IsReady(lines[0]));
+        Assert.False(BattleNetLog.IsReady(lines[0] + lines[1]));
+        Assert.True(BattleNetLog.IsReady(SignedIn));
+    }
 
     [Fact]
-    public void UnknownProductUsesGamePage()
-        => Assert.Equal("--uri=\"battlenet://game/fenris\"", BattleNetScanner.LaunchOptionsFor("fenris-unknown", "fenris"));
-
-    [Fact]
-    public void UnknownProductWithoutCodeLaunchesClient()
-        => Assert.Equal("", BattleNetScanner.LaunchOptionsFor("fenris-unknown", ""));
+    public void LaunchIsRecognisedForTheRightGameOnly()
+    {
+        const string log = "D 20:31:34 [ProductState] {Main} InstallState (auks): GameLaunching=1\nD 20:31:35 [ProductState] {Main} InstallState (w3): playable=1";
+        Assert.True(BattleNetLog.IsLaunching(log, "AUKS"));
+        Assert.False(BattleNetLog.IsLaunching(log, "w3"));
+    }
 
     [Fact]
     public void AggregateCatalogReadsNames()

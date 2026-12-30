@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- .NET Framework ships with Windows, so the launcher stays a few kilobytes and needs no runtime. -->
+    <TargetFramework>net48</TargetFramework>
+    <!-- The SDK builds .NET Framework programs for win-x86, also when a publish restores for win-x64. -->
+    <RuntimeIdentifiers>win-x86</RuntimeIdentifiers>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Sgm.Launch</RootNamespace>
+    <AssemblyName>SgmLaunch</AssemblyName>
+    <AssemblyTitle>Steam Games Manager Launcher</AssemblyTitle>
+    <ApplicationIcon>..\Sgm.App\Resources\sgm.ico</ApplicationIcon>
+    <DebugType>none</DebugType>
+    <GenerateSupportedRuntime>true</GenerateSupportedRuntime>
+  </PropertyGroup>
+
+</Project>

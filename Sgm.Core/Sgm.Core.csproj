@@ -19,6 +19,17 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Data\ea_app_titles.json" />
+    <EmbeddedResource Include="..\Sgm.Launch\bin\$(Configuration)\net48\SgmLaunch.exe" LogicalName="SgmLaunch.exe" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- A publish passes these to every project, but the launcher targets .NET Framework. -->
+    <ProjectReference Include="..\Sgm.Launch\Sgm.Launch.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishTrimmed;OutDir;PublishDir" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sgm.Core.Tests" />
   </ItemGroup>
 
 </Project>

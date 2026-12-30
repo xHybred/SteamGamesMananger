@@ -39,6 +39,7 @@ public static class SteamWriter
                 pruned = ShortcutStore.PruneSystemEntries(data);
 
             var stats = ShortcutStore.MergeGames(data, games, overwrite);
+            GameLauncher.InstallFor(games);
             var backup = stats.Changed || pruned > 0 ? ShortcutStore.Write(path, data) : null;
             return new WriteResult(userDir, stats.Added, stats.Updated, stats.Skipped, pruned, backup, null);
         }

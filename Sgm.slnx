@@ -3,4 +3,5 @@
   <Project Path="Sgm.Cli/Sgm.Cli.csproj" />
   <Project Path="Sgm.Core.Tests/Sgm.Core.Tests.csproj" />
   <Project Path="Sgm.Core/Sgm.Core.csproj" />
+  <Project Path="Sgm.Launch/Sgm.Launch.csproj" />
 </Solution>

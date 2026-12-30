@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -16,6 +16,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sgm.Core\Sgm.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The launcher targets .NET Framework, so its source is shared instead of referenced. -->
+    <Compile Include="..\Sgm.Launch\BattleNetLog.cs" Link="Launch\BattleNetLog.cs" />
   </ItemGroup>
 
   <ItemGroup>

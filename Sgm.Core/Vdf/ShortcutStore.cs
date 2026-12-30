@@ -159,6 +159,14 @@ public static partial class ShortcutStore
                 continue;
             }
 
+            if (FindFormer(data, g) is { } former)
+            {
+                changed |= UpdateLaunch(former, g, replaceOptions: true);
+                index.Add(former);
+                updated++;
+                continue;
+            }
+
             if (Entries(data).FirstOrDefault(e => IsMovedGame(e, g)) is { } moved)
             {
                 changed |= UpdateLaunch(moved, g, replaceOptions: false);
@@ -177,6 +185,18 @@ public static partial class ShortcutStore
         return new MergeStats(added, updated, skipped, changed || added > 0);
     }
 
+    private static Dictionary<string, object>? FindFormer(Dictionary<string, object> data, GameInfo game)
+    {
+        if (game.FormerExe.Length == 0)
+            return null;
+        var entries = Entries(data).Where(e => HasFileName(Unquoted(Text(e, "Exe")), game.FormerExe)).ToList();
+        return entries.Find(e => Text(e, "AppName").Trim() == game.Name)
+               ?? entries.Find(e => game.FormerLaunchOptions.Any(o => HasOptions(e, o)));
+    }
+
+    private static bool HasFileName(string path, string other)
+        => Path.GetFileName(path).Equals(Path.GetFileName(other), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>True when the shortcut is this game at an install path that no longer exists.</summary>
     private static bool IsMovedGame(Dictionary<string, object> entry, GameInfo game)
     {
@@ -184,7 +204,7 @@ public static partial class ShortcutStore
             return false;
         var old = Unquoted(Text(entry, "Exe"));
         return Path.IsPathFullyQualified(old)
-               && Path.GetFileName(old).Equals(Path.GetFileName(game.Exe), StringComparison.OrdinalIgnoreCase)
+               && HasFileName(old, game.Exe)
                && !File.Exists(old);
     }
 
