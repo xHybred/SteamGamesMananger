@@ -10,15 +10,13 @@ Bring your Epic, GOG, Xbox, Ubisoft, EA, & Battle.net games into Steam as non-St
 
 ## Features
 
-- Adds one game or all of them at once, to every Steam account you pick
-- Uses SteamGridDB art first if you add an API key, and lets you pick different art for a game
-- Updating a shortcut keeps its play time, collections, launch options & your own artwork
+- Adds one game or all of them at once to any/every Steam account you pick
+- Uses SteamGridDB art first if you add an API key and lets you pick different art for a game
 - Battle.net shortcuts start the game directly
-- Backs up `shortcuts.vdf` before every change
 
 ## Install
 
-Download the setup from [Releases](https://github.com/xHybred/SteamGamesMananger/releases/latest). Windows 10 or 11, 64-bit. Steam has to be closed while you add games.
+Download the setup from [Releases](https://github.com/xHybred/SteamGamesMananger/releases/latest). Windows 10 or 11, 64-bit. Steam has to be closed while you add games, or you must restart Steam after adding them.
 
 ## Known issues
 
