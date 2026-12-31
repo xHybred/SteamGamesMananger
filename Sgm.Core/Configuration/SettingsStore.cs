@@ -98,6 +98,7 @@ public sealed class SettingsStore
         state.Density = ReadString(obj, "density", state.Density);
         state.ApiKey = ReadString(obj, "api_key", state.ApiKey);
         state.Theme = ReadString(obj, "theme", state.Theme);
+        state.LastVersion = ReadString(obj, "last_version", state.LastVersion);
 
         if (obj["window_width"] is JsonValue ww && ww.TryGetValue(out double windowWidth)) state.WindowWidth = windowWidth;
         if (obj["window_height"] is JsonValue wh && wh.TryGetValue(out double windowHeight)) state.WindowHeight = windowHeight;
@@ -125,6 +126,24 @@ public sealed class SettingsStore
         }
 
         return state;
+    }
+
+    /// <summary>
+    /// Stores the running version. Returns true on the first start after an update.
+    /// Has to run before the first <see cref="Save"/>, because a missing file means a fresh install.
+    /// </summary>
+    public bool RecordRunningVersion(AppSettings state, Version current)
+    {
+        var hadSettings = File.Exists(Path);
+        var known = Version.TryParse(state.LastVersion, out var last);
+        if (known && last == current)
+            return false;
+
+        state.LastVersion = current.ToString();
+        Save(state);
+
+        // A file that can't be written would bring the message back on every start.
+        return hadSettings && (!known || last < current) && Load().LastVersion == state.LastVersion;
     }
 
     private static string ReadString(JsonObject obj, string key, string fallback)
@@ -161,6 +180,7 @@ public sealed class SettingsStore
             merged["check_for_updates_on_launch"] = JsonValue.Create(state.CheckForUpdatesOnLaunch);
             merged["api_key"] = state.ApiKey;
             merged["theme"] = state.Theme;
+            merged["last_version"] = state.LastVersion;
             merged["window_width"] = JsonValue.Create(state.WindowWidth);
             merged["window_height"] = JsonValue.Create(state.WindowHeight);
             merged["window_left"] = state.WindowLeft is double left ? JsonValue.Create(left) : null;

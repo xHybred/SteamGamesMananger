@@ -90,6 +90,11 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    private Task Donate() => _dialogs.ShowDonateDialogAsync();
+
+    public Task ShowUpdatedAsync() => _dialogs.ShowDonateDialogAsync(UpdateService.CurrentVersion);
+
     /// <summary>Check once per launch when the setting is enabled; failures stay silent.</summary>
     public async Task CheckForUpdatesOnLaunchAsync()
     {

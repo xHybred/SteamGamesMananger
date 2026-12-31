@@ -1,0 +1,21 @@
+<ui:ContentDialog x:Class="Sgm.App.Views.DonateDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:local="clr-namespace:Sgm.App.Views"
+        Title="Donate"
+        PrimaryButtonText="Donate $5 on Ko-fi"
+        SecondaryButtonText="Patreon"
+        CloseButtonText="Close"
+        DefaultButton="Close"
+        DialogMaxWidth="520"
+        DialogWidth="500">
+
+    <ui:ContentDialog.Style>
+        <Style TargetType="{x:Type local:DonateDialog}"
+               BasedOn="{StaticResource {x:Type ui:ContentDialog}}" />
+    </ui:ContentDialog.Style>
+
+    <TextBlock Style="{StaticResource BodyText}"
+               Text="Everything I make is free. If this app helped you, you can say thanks with a donation on Ko-fi or Patreon. It goes toward the hardware, tools &amp; games I test with." />
+</ui:ContentDialog>

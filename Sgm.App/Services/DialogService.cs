@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Windows;
 using Sgm.App.Views;
+using Sgm.Core.Logging;
 using Wpf.Ui.Controls;
 
 namespace Sgm.App.Services;
@@ -37,5 +39,31 @@ public sealed class DialogService
 
         var result = await dialog.ShowAsync();
         return result == ContentDialogResult.Primary ? dialog.InstallerPath : null;
+    }
+
+    /// <summary>Shows the donation message and opens the page the user picks.</summary>
+    public async Task ShowDonateDialogAsync(Version? updatedTo = null)
+    {
+        if (Application.Current?.MainWindow is not MainWindow main || main.RootDialogHost is null)
+            return;
+
+        var dialog = new DonateDialog(updatedTo) { DialogHostEx = main.RootDialogHost };
+        var url = await dialog.ShowAsync() switch
+        {
+            ContentDialogResult.Primary => "https://ko-fi.com/hybred",
+            ContentDialogResult.Secondary => "https://www.patreon.com/c/Hybred",
+            _ => null,
+        };
+        if (url is null)
+            return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Could not open {url}: {ex.Message}");
+        }
     }
 }

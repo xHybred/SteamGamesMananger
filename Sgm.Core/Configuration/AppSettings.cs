@@ -16,6 +16,10 @@ public sealed class AppSettings
     public List<string[]> Hidden { get; set; } = new();
     public string Theme { get; set; } = "steam";
     public bool CheckForUpdatesOnLaunch { get; set; } = true;
+
+    /// <summary>Empty when the last build that ran didn't store its version yet.</summary>
+    public string LastVersion { get; set; } = "";
+
     public double WindowWidth { get; set; } = 1180;
     public double WindowHeight { get; set; } = 780;
     public double? WindowLeft { get; set; }

@@ -28,6 +28,32 @@ public class SettingsStoreTests
         Assert.Equal("steam", d.Theme);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("{}", true)]
+    [InlineData("{\"last_version\":\"1.3.0.0\"}", true)]
+    [InlineData("{\"last_version\":\"1.3.1.0\"}", false)]
+    [InlineData("{\"last_version\":\"1.4.0.0\"}", false)]
+    public void UpdateIsReportedOnceAndNeverOnAFreshInstall(string? existing, bool expected)
+    {
+        var path = TempFile();
+        try
+        {
+            if (existing is not null)
+                File.WriteAllText(path, existing);
+            var store = new SettingsStore(path);
+            var current = new Version(1, 3, 1, 0);
+
+            Assert.Equal(expected, store.RecordRunningVersion(store.Load(), current));
+            Assert.Equal("1.3.1.0", store.Load().LastVersion);
+            Assert.False(store.RecordRunningVersion(store.Load(), current));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void ThemeRoundTripAndBadValueFallsBackToSteam()
     {

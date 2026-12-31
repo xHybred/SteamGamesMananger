@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Sgm.App.Services;
 using Sgm.App.ViewModels;
@@ -49,6 +50,8 @@ public partial class App : Application
         _services = BuildServices();
 
         var settings = _services.GetRequiredService<AppSettings>();
+        var justUpdated = _services.GetRequiredService<SettingsStore>()
+            .RecordRunningVersion(settings, UpdateService.CurrentVersion);
         ThemeService.Apply(settings.Theme);
 
         var window = _services.GetRequiredService<MainWindow>();
@@ -57,7 +60,7 @@ public partial class App : Application
 
         var viewModel = _services.GetRequiredService<MainViewModel>();
         _ = viewModel.InitializeAsync();
-        _ = viewModel.CheckForUpdatesOnLaunchAsync();
+        _ = ShowLaunchDialogsAsync(viewModel, justUpdated);
         _ = Task.Run(GameLauncher.Update);
 
         DispatcherUnhandledException += (_, args) =>
@@ -67,6 +70,17 @@ public partial class App : Application
                 MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
         };
+    }
+
+    /// <summary>One after the other, because the window can only host one dialog at a time.</summary>
+    private async Task ShowLaunchDialogsAsync(MainViewModel viewModel, bool justUpdated)
+    {
+        if (justUpdated)
+        {
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            await viewModel.ShowUpdatedAsync();
+        }
+        await viewModel.CheckForUpdatesOnLaunchAsync();
     }
 
     private static ServiceProvider BuildServices()

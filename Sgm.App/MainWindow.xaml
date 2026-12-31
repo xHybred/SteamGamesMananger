@@ -40,6 +40,10 @@
             </ui:TitleBar.Icon>
             <ui:TitleBar.TrailingContent>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <Button Style="{StaticResource SgmIconButton}" ToolTip="Donate"
+                            Command="{Binding DonateCommand}">
+                        <ui:SymbolIcon Style="{StaticResource ButtonIcon}" Symbol="Heart24" />
+                    </Button>
                     <Button x:Name="BrandButton" Style="{StaticResource SgmIconButton}"
                             ToolTip="Hybred on Linktree" Click="OnBrandClick">
                         <ui:SymbolIcon Style="{StaticResource ButtonIcon}" Symbol="Link24" />
