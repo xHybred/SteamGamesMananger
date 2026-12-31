@@ -4,6 +4,14 @@
 
 Bring your Epic, GOG, Xbox, Ubisoft, EA, & Battle.net games into Steam as non-Steam shortcuts with proper cover art, banners, logos, and icons.
 
+Everything I make is free. If this app helped you, you can say thanks with a donation on [Ko-fi](https://ko-fi.com/hybred) or [Patreon](https://www.patreon.com/c/Hybred). It goes toward the hardware, tools & games I test with.
+
+<p>
+  <a href="https://ko-fi.com/hybred"><img src="docs/images/donate-kofi.png" alt="Donate $5 on Ko-fi" height="44"></a>
+  &nbsp;
+  <a href="https://www.patreon.com/c/Hybred"><img src="docs/images/donate-patreon.png" alt="Support on Patreon" height="44"></a>
+</p>
+
 ![Grid view](docs/images/librarygrid.png)
 
 ![List view](docs/images/librarylist.png)
@@ -38,14 +46,6 @@ There's also a command line version, `sgm`.
 
 [DLSS Swapper](https://github.com/beeradmoore/dlss-swapper) (GPL-3.0) for the Ubisoft, EA & Battle.net data formats. Battle.net launch codes from [Battlenet-Launcher](https://github.com/ShizCalev/Battlenet-Launcher), [SteamBattleNetLauncher](https://github.com/jayclassless/SteamBattleNetLauncher), [bnetlauncher](https://github.com/dafzor/bnetlauncher) & [Lutris](https://github.com/lutris/lutris).
 
-## Socials & Donations
+## Socials
 
 [Discord](https://discord.com/invite/dc74er8TJF) - [YouTube](https://www.youtube.com/c/Hybred) - [Twitter/X](https://x.com/TheHybred)
-
-If it saves you time, you can help cover the hardware, tools and games used for testing:
-
-<p align="center">
-  <a href="https://www.patreon.com/c/Hybred"><img src="docs/images/donate-patreon.png" alt="Support on Patreon" height="52"></a>
-  &nbsp;&nbsp;
-  <a href="https://ko-fi.com/hybred"><img src="docs/images/donate-kofi.png" alt="Buy me a Ko-fi" height="52"></a>
-</p>
